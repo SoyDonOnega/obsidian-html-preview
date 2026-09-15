@@ -1,0 +1,10 @@
+{
+	"id": "html-preview",
+	"name": "HTML Preview",
+	"version": "1.0.0",
+	"minAppVersion": "1.5.0",
+	"description": "Open .html and .htm vault files in a sandboxed preview leaf, analogous to Obsidian’s PDF viewer.",
+	"author": "SoyDonOnega",
+	"authorUrl": "https://github.com/SoyDonOnega",
+	"isDesktopOnly": false
+}
