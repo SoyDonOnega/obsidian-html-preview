@@ -1,0 +1,29 @@
+{
+	"name": "obsidian-html-preview",
+	"version": "1.0.0",
+	"description": "Preview .html / .htm vault files in a sandboxed Obsidian leaf, analogous to the built-in PDF viewer.",
+	"main": "main.js",
+	"type": "module",
+	"scripts": {
+		"dev": "node esbuild.config.mjs",
+		"build": "tsc -noEmit -skipLibCheck && node esbuild.config.mjs production",
+		"test": "tsx --test tests/csp.test.ts tests/urls.test.ts tests/rewrite.test.ts tests/sandbox.test.ts",
+		"version": "node version-bump.mjs && git add manifest.json versions.json"
+	},
+	"keywords": [
+		"obsidian",
+		"plugin",
+		"html",
+		"preview"
+	],
+	"author": "SoyDonOnega",
+	"license": "MIT",
+	"devDependencies": {
+		"@types/node": "^22.15.17",
+		"esbuild": "0.25.5",
+		"linkedom": "^0.18.12",
+		"obsidian": "latest",
+		"tsx": "^4.20.5",
+		"typescript": "^5.8.3"
+	}
+}
