@@ -8,22 +8,35 @@ This is a local desktop plugin (Community Plugin store submission is out of scop
 
 ## Install into a vault
 
-Build once, then copy or symlink the three plugin files into the vault:
+### 1. Clone and build
 
 ```bash
+git clone https://github.com/SoyDonOnega/obsidian-html-preview.git
+cd obsidian-html-preview
 npm install
 npm run build
 ```
 
-That produces `main.js` next to `manifest.json` and `styles.css`.
+That produces `main.js`, `manifest.json`, and `styles.css` in the repo root.
 
-**Copy** (works with Google Drive / any vault path):
+### 2. Copy into the vault
 
 ```bash
 VAULT="$HOME/path/to/your/vault"
 PLUGIN="$VAULT/.obsidian/plugins/html-preview"
 mkdir -p "$PLUGIN"
 cp main.js manifest.json styles.css "$PLUGIN/"
+```
+
+**Several vaults** (same three files into each):
+
+```bash
+ROOT="$HOME/path/to/Obsidian"   # folder that contains your vaults
+for v in Academic Developer Personal Professional; do
+  PLUGIN="$ROOT/$v/.obsidian/plugins/html-preview"
+  mkdir -p "$PLUGIN"
+  cp main.js manifest.json styles.css "$PLUGIN/"
+done
 ```
 
 **Symlink** (convenient while developing on the same machine):
@@ -35,13 +48,26 @@ mkdir -p "$PLUGIN"
 ln -sf "$(pwd)/main.js" "$(pwd)/manifest.json" "$(pwd)/styles.css" "$PLUGIN/"
 ```
 
-Then in Obsidian:
+### 3. Activate in Obsidian
 
-1. Settings → Community plugins → turn off Restricted mode if needed.
+1. Settings → Community plugins → turn off Restricted mode **only if** it is on (skip if other community plugins already work).
 2. Reload plugins / restart Obsidian.
-3. Enable **HTML Preview**.
-4. Settings → Files & Links → enable **Detect all file extensions** so `.html` / `.htm` files appear in the file explorer.
+3. Enable **HTML Preview** (or add `"html-preview"` to `.obsidian/community-plugins.json`).
+4. Settings → Files & Links → enable **Detect all file extensions** (or set `"detectAllFileExtensions": true` in `.obsidian/app.json`).
 5. Open an `.html` or `.htm` file from the vault. It should open in the HTML preview leaf, not as a Markdown note.
+
+### Alternative: prebuilt zip
+
+If you have `html-preview-plugin.zip` with the three build artifacts:
+
+```bash
+VAULT="$HOME/path/to/your/vault"
+PLUGIN="$VAULT/.obsidian/plugins/html-preview"
+mkdir -p "$PLUGIN"
+unzip -o html-preview-plugin.zip -d "$PLUGIN"
+```
+
+Then the same Obsidian steps above.
 
 ## Settings
 
