@@ -19,3 +19,199 @@
 	padding: var(--size-4-4);
 	color: var(--text-error);
 }
+
+/* ── Annotation layer ─────────────────────────────────────────────── */
+
+.html-preview-stage {
+	position: relative;
+	flex: 1 1 auto;
+	min-height: 0;
+	outline: none;
+}
+
+.html-preview-stage.has-fixed-page .html-preview-iframe {
+	position: absolute;
+	top: 0;
+	left: 0;
+	flex: none;
+	transform-origin: 0 0;
+}
+
+.html-preview-ink {
+	position: absolute;
+	inset: 0;
+	width: 100%;
+	height: 100%;
+	pointer-events: none;
+	overflow: hidden;
+}
+
+.html-preview-ink.is-hidden,
+.html-preview-ink-toolbar.is-hidden,
+.html-preview-ink-group.is-hidden {
+	display: none;
+}
+
+.html-preview-stage.is-annotating .html-preview-ink {
+	pointer-events: auto;
+	touch-action: none;
+	cursor: crosshair;
+}
+
+.html-preview-stage[data-ink-tool="text"] .html-preview-ink {
+	cursor: text;
+}
+
+.html-preview-stage[data-ink-tool="lasso"] .html-preview-ink,
+.html-preview-stage[data-ink-tool="eraser"] .html-preview-ink {
+	cursor: default;
+}
+
+.html-preview-stage[data-ink-tool="laser"] .html-preview-ink {
+	cursor: pointer;
+}
+
+/* Strokes are opaque inside the group and the group is translucent, so
+   overlapping highlighter passes do not darken (GoodNotes behavior). */
+.html-preview-ink-highlights {
+	opacity: 0.4;
+}
+
+.html-preview-ink-text {
+	font-family: var(--font-text);
+	white-space: pre;
+	user-select: none;
+}
+
+.html-preview-ink .is-editing {
+	opacity: 0;
+}
+
+.html-preview-ink .is-selected {
+	filter: drop-shadow(0 0 1.5px var(--interactive-accent));
+}
+
+.html-preview-ink-selection rect,
+.html-preview-ink-lasso {
+	fill: color-mix(in srgb, var(--interactive-accent) 8%, transparent);
+	stroke: var(--interactive-accent);
+}
+
+.html-preview-ink-handle {
+	fill: var(--background-primary);
+	stroke: var(--interactive-accent);
+	cursor: nwse-resize;
+}
+
+.html-preview-ink-eraser {
+	fill: color-mix(in srgb, var(--background-primary) 40%, transparent);
+	stroke: var(--text-muted);
+	pointer-events: none;
+}
+
+.html-preview-ink-laser {
+	filter: drop-shadow(0 0 3px #ff3b30);
+	transition: opacity 0.9s ease-out;
+}
+
+.html-preview-ink-laser.is-fading {
+	opacity: 0;
+}
+
+.html-preview-ink-toolbar {
+	position: absolute;
+	top: var(--size-4-2);
+	left: 50%;
+	transform: translateX(-50%);
+	z-index: 2;
+	display: flex;
+	flex-wrap: wrap;
+	justify-content: center;
+	gap: var(--size-4-1);
+	max-width: calc(100% - var(--size-4-4));
+	padding: var(--size-4-1);
+	border: 1px solid var(--background-modifier-border);
+	border-radius: var(--radius-l);
+	background-color: var(--background-primary);
+	box-shadow: var(--shadow-s);
+}
+
+.html-preview-ink-group {
+	display: flex;
+	align-items: center;
+	gap: 2px;
+}
+
+.html-preview-ink-group + .html-preview-ink-group {
+	padding-left: var(--size-4-1);
+	border-left: 1px solid var(--background-modifier-border);
+}
+
+.html-preview-ink-button {
+	position: relative;
+}
+
+.html-preview-ink-button.is-active {
+	color: var(--interactive-accent);
+	background-color: var(--background-modifier-hover);
+}
+
+.html-preview-ink-button:disabled {
+	opacity: 0.35;
+	cursor: default;
+}
+
+.html-preview-ink-button.is-armed {
+	color: var(--text-error);
+	background-color: var(--background-modifier-error);
+}
+
+.html-preview-ink-swatch::before {
+	content: "";
+	width: 16px;
+	height: 16px;
+	border-radius: 50%;
+	background-color: var(--ink-swatch);
+	box-shadow: inset 0 0 0 1px var(--background-modifier-border);
+}
+
+.html-preview-ink-swatch.is-active::before {
+	box-shadow:
+		0 0 0 2px var(--background-primary),
+		0 0 0 4px var(--interactive-accent);
+}
+
+.html-preview-ink-size-dot {
+	display: block;
+	border-radius: 50%;
+	background-color: currentColor;
+}
+
+.html-preview-ink-picker {
+	position: absolute;
+	inset: 0;
+	width: 100%;
+	height: 100%;
+	opacity: 0;
+	pointer-events: none;
+}
+
+.html-preview-ink-text-editor {
+	position: absolute;
+	z-index: 1;
+	margin: 0;
+	padding: 0;
+	min-width: 4ch;
+	border: none;
+	border-radius: 0;
+	outline: 1px dashed var(--interactive-accent);
+	background: transparent;
+	font-family: var(--font-text);
+	resize: none;
+	overflow: hidden;
+	white-space: pre;
+}
+
+.workspace-leaf-content[data-type="html-preview"] .view-action.is-active {
+	color: var(--interactive-accent);
+}
