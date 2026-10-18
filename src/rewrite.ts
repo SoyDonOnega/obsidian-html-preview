@@ -1,3 +1,4 @@
+import { injectBridgeScript } from "./ink/bridge";
 import { MAX_ASSET_BYTES } from "./constants";
 import { isTextCss, mimeFromPath } from "./mime";
 import {
@@ -61,11 +62,14 @@ export async function preparePreviewHtml(
 		allowVaultAssets: boolean;
 		loader: AssetLoader;
 		blobs: BlobStore;
+		/** Inject the ink layer's scroll bridge. Only meaningful when the frame may run scripts. */
+		inkBridge?: boolean;
 	},
 ): Promise<string> {
 	const doc = parseHtmlDocument(html);
 	stripBaseTags(doc);
 	injectCspMeta(doc, buildContentSecurityPolicy({ allowVaultAssets: options.allowVaultAssets }));
+	if (options.inkBridge) injectBridgeScript(doc);
 
 	if (options.allowVaultAssets) {
 		const cache = new Map<string, string | null>();
