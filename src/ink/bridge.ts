@@ -6,6 +6,9 @@
  * and accepts scroll requests, so ink drawn in the parent stays glued to the
  * page. Messages only ever carry numbers; the parent validates the source window
  * and every field before using them.
+ *
+ * The same script serves the view's Find… (window.find inside the frame, which
+ * answers with a found flag) and Export to PDF… (window.print inside the frame).
  */
 
 export const BRIDGE_TAG = "__htmlPreviewInk";
@@ -42,6 +45,18 @@ export const BRIDGE_SCRIPT = `(() => {
 		const dx = Number(data.dx), dy = Number(data.dy);
 		if (data.type === "scrollBy" && isFinite(dx) && isFinite(dy)) scrollBy(dx, dy);
 		if (data.type === "ping") schedule();
+		if (data.type === "find" && typeof data.query === "string") {
+			const sel = getSelection();
+			if (!data.query) {
+				if (sel) sel.removeAllRanges();
+				return;
+			}
+			// A new query starts from the top; repeating it moves to the next (or previous) match.
+			if (data.restart && sel) sel.removeAllRanges();
+			const found = typeof find === "function" && find(data.query, false, data.backwards === true, true);
+			parent.postMessage({ [TAG]: 1, type: "found", found: !!found }, "*");
+		}
+		if (data.type === "print") print();
 	});
 	schedule();
 })();`;
@@ -73,4 +88,23 @@ export function scrollByMessage(dx: number, dy: number): Record<string, unknown>
 
 export function pingMessage(): Record<string, unknown> {
 	return { [BRIDGE_TAG]: 1, type: "ping" };
+}
+
+export const MAX_FIND_LENGTH = 500;
+
+/** Empty `query` clears the highlight; `restart` searches a changed query from the top. */
+export function findMessage(query: string, backwards = false, restart = false): Record<string, unknown> {
+	return { [BRIDGE_TAG]: 1, type: "find", query: query.slice(0, MAX_FIND_LENGTH), backwards, restart };
+}
+
+export function printMessage(): Record<string, unknown> {
+	return { [BRIDGE_TAG]: 1, type: "print" };
+}
+
+/** The frame's answer to a find request: whether a match was selected. */
+export function parseFindResult(data: unknown): boolean | null {
+	if (!data || typeof data !== "object") return null;
+	const raw = data as Record<string, unknown>;
+	if (raw[BRIDGE_TAG] !== 1 || raw.type !== "found" || typeof raw.found !== "boolean") return null;
+	return raw.found;
 }

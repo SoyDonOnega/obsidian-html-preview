@@ -65,7 +65,7 @@ needed for this work.
 | Immutable background | The `.html` file is never modified. The sandboxed iframe stays as it was (no `allow-same-origin`). | `src/view.ts`, `src/sandbox.ts` |
 | Separate ink layer | Sidecar file `page.html.annotations.json` (`html-preview-ink` v1). Validated on load; malformed items are dropped individually. | `src/ink/model.ts` |
 | Ink drawn over the page | An SVG overlay in Obsidian's own DOM, **never inside the untrusted frame**. | `src/ink/layer.ts` |
-| Ink follows the page | A tiny inline scroll bridge in the preview posts numeric scroll offsets. The parent checks the source window and every field. | `src/ink/bridge.ts` |
+| Ink follows the page | A tiny inline scroll bridge in the preview posts numeric scroll offsets. The parent checks the source window and every field. The same bridge runs the view's Find (`window.find`) and Export to PDF (`window.print`), so it is injected whenever scripts are allowed. | `src/ink/bridge.ts` |
 | Fixed page geometry | Once a page has ink, its layout width is locked (`canvas.width`) and scaled to fit the leaf, so ink stays aligned at any window size. | `InkLayer.layout()` |
 | Pressure pen | A variable-width filled outline (normal offsets × pressure, quadratic smoothing, round caps). | `strokeOutlinePath()` |
 | Highlighter under ink | A separate group at 40 % opacity. Strokes inside it are opaque, so overlaps don't darken. Straight-line option and Shift. | `layer.ts`, `styles.css` |

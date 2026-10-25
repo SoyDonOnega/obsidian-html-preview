@@ -90,6 +90,18 @@ Ink is saved to `page.html.annotations.json` next to `page.html` and moves with 
 
 How the tools were modelled on GoodNotes is written up in [docs/goodnotes-editing-model.md](docs/goodnotes-editing-model.md).
 
+## The ⋯ menu
+
+The view's ⋯ menu matches a Markdown note's where it makes sense for HTML:
+
+- **From Obsidian** (core plugins, through the `file-menu` event): split right/down, open in new window, move file to, bookmark, copy path, open in default app, reveal in Finder / file explorer, version history when available.
+- **Source mode** — opens the HTML source in the Code Editor plugin (when installed); its ⋯ menu then has **Preview** to come back (also the *Open as HTML preview* command).
+- **Rename...** and **Delete file** (with the annotations, see above).
+- **Find...** — search the page (Enter next, Shift+Enter previous, Esc closes). Also the *Find in page* command, which you can bind to `Cmd+F`.
+- **Export to PDF...** — opens the print dialog of the page; choose *Save as PDF*. Ink is not included (it is drawn outside the page).
+
+Find and Export need *Allow scripts*. Markdown-only items (backlinks in document, properties, merge, linked views) and *Replace* (it would modify the HTML) are left out.
+
 ## Settings
 
 - **Allow scripts** — run JavaScript *inside* the sandboxed iframe. Default on. Remote `<script src="https://…">` is still blocked.
@@ -105,7 +117,8 @@ How the tools were modelled on GoodNotes is written up in [docs/goodnotes-editin
 | Preview vault HTML / HTM | Yes |
 | Edit HTML | No — annotations live in a separate sidecar file |
 | Annotation ink inside the preview frame | Never — ink is drawn in Obsidian's own DOM over the frame |
-| Data from the frame to Obsidian | Only numeric scroll offsets from the scroll bridge, checked against the frame's window |
+| Data from the frame to Obsidian | Only numeric scroll offsets and a find result flag from the bridge, checked against the frame's window |
+| `sandbox` tokens | `allow-scripts allow-modals` with *Allow scripts* (modals so Export to PDF can open the print dialog; pages may also show alert/confirm); none without |
 | `sandbox="allow-same-origin"` | Never |
 | Full Chrome / Electron browser | No |
 | Remote network (`connect-src`, `http(s)` assets) | Blocked |

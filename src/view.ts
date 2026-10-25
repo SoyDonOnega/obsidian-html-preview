@@ -1,17 +1,31 @@
-import { App, FileView, Menu, Modal, Notice, Setting, TFile, WorkspaceLeaf } from "obsidian";
+import { App, FileView, Menu, Modal, Notice, Setting, setIcon, TFile, WorkspaceLeaf } from "obsidian";
 import { vaultAssetLoader, MemoryBlobStore } from "./assets";
 import { HTML_EXTENSIONS, VIEW_TYPE_HTML_PREVIEW, type HtmlPreviewSettings } from "./constants";
+import { findMessage, parseFindResult, printMessage } from "./ink/bridge";
 import { InkLayer } from "./ink/layer";
 import { sidecarPathFor } from "./ink/model";
 import { preparePreviewHtml } from "./rewrite";
 import { mountSandboxedHtml, type MountedPreview } from "./sandbox";
 import type HtmlPreviewPlugin from "./main";
 
+/** View type of the Code Editor community plugin, used for Source mode when it is installed. */
+export const CODE_EDITOR_VIEW_TYPE = "code-editor";
+
+interface AppInternals {
+	viewRegistry?: { getViewCreatorByType?(type: string): unknown };
+	fileManager: { promptForFileRename?(file: TFile): Promise<void> };
+}
+
+export function hasViewType(app: App, type: string): boolean {
+	return !!(app as unknown as AppInternals).viewRegistry?.getViewCreatorByType?.(type);
+}
+
 export class HtmlPreviewView extends FileView {
 	navigation = true;
 	private mounted: MountedPreview | null = null;
 	private blobs: MemoryBlobStore | null = null;
 	private ink: InkLayer | null = null;
+	private findBar: FindBar | null = null;
 	private renderGeneration = 0;
 	private readonly annotateAction: HTMLElement;
 
@@ -51,10 +65,48 @@ export class HtmlPreviewView extends FileView {
 		this.teardown();
 	}
 
+	/**
+	 * The ⋯ menu, aligned with a Markdown note's: our own items here, and the
+	 * generic file items (move, bookmark, copy path, open in default app, reveal,
+	 * new window…) from Obsidian's core plugins through the `file-menu` event.
+	 */
 	onPaneMenu(menu: Menu, source: string): void {
 		super.onPaneMenu(menu, source);
 		const file = this.file;
 		if (!file) return;
+		const scripts = this.plugin.settings.allowScripts;
+		if (hasViewType(this.app, CODE_EDITOR_VIEW_TYPE)) {
+			menu.addItem((item) =>
+				item
+					.setSection("pane")
+					.setTitle("Source mode")
+					.setIcon("code-2")
+					.onClick(() => void this.leaf.setViewState({ type: CODE_EDITOR_VIEW_TYPE, state: { file: file.path }, active: true })),
+			);
+		}
+		menu.addItem((item) =>
+			item
+				.setSection("action")
+				.setTitle("Rename...")
+				.setIcon("pencil")
+				.onClick(() => void (this.app as unknown as AppInternals).fileManager.promptForFileRename?.(file)),
+		);
+		menu.addItem((item) =>
+			item
+				.setSection("action")
+				.setTitle("Export to PDF...")
+				.setIcon("file-down")
+				.setDisabled(!scripts)
+				.onClick(() => this.printPage()),
+		);
+		menu.addItem((item) =>
+			item
+				.setSection("search")
+				.setTitle("Find...")
+				.setIcon("search")
+				.setDisabled(!scripts)
+				.onClick(() => this.openFind()),
+		);
 		menu.addItem((item) =>
 			item
 				.setSection("danger")
@@ -63,7 +115,44 @@ export class HtmlPreviewView extends FileView {
 				.setWarning(true)
 				.onClick(() => this.confirmDelete(file)),
 		);
+		this.app.workspace.trigger("file-menu", menu, file, source, this.leaf);
 	}
+
+	/** Find in the page. Runs inside the sandboxed frame through the bridge, so it needs scripts. */
+	openFind(): void {
+		if (!this.plugin.settings.allowScripts) {
+			new Notice("HTML Preview: Find needs “Allow scripts” in the plugin settings.");
+			return;
+		}
+		if (!this.mounted) return;
+		this.findBar ??= new FindBar(this.contentEl, {
+			search: (query, backwards, restart) => this.postToPage(findMessage(query, backwards, restart)),
+			close: () => {
+				this.postToPage(findMessage(""));
+				this.findBar = null;
+			},
+		});
+		this.findBar.focus();
+	}
+
+	/** The print dialog of the page itself (choose "Save as PDF" there). Ink is drawn outside the page, so it is not printed. */
+	printPage(): void {
+		if (!this.plugin.settings.allowScripts) {
+			new Notice("HTML Preview: Export to PDF needs “Allow scripts” in the plugin settings.");
+			return;
+		}
+		this.postToPage(printMessage());
+	}
+
+	private postToPage(message: Record<string, unknown>): void {
+		this.mounted?.iframe.contentWindow?.postMessage(message, "*");
+	}
+
+	private readonly onPageMessage = (event: MessageEvent): void => {
+		if (!this.mounted || event.source !== this.mounted.iframe.contentWindow) return;
+		const found = parseFindResult(event.data);
+		if (found !== null) this.findBar?.setFound(found);
+	};
 
 	/** Delete the page and its annotations together, so no orphan sidecar is left behind. */
 	private confirmDelete(file: TFile): void {
@@ -152,7 +241,8 @@ export class HtmlPreviewView extends FileView {
 					(asset) => this.app.vault.readBinary(asset),
 				),
 				blobs: this.blobs,
-				inkBridge: inkEnabled,
+				// The bridge also serves Find… and Export to PDF…, so it runs whenever scripts may.
+				inkBridge: settings.allowScripts,
 			});
 			if (generation !== this.renderGeneration || this.file !== file) return;
 			this.mount(prepared, settings);
@@ -168,6 +258,8 @@ export class HtmlPreviewView extends FileView {
 	private mount(html: string, settings: HtmlPreviewSettings): void {
 		const stage = this.contentEl.createDiv();
 		this.mounted = mountSandboxedHtml(stage, html, settings.allowScripts);
+		// The view may live in a popout window; listen on the window that hosts the frame.
+		stage.ownerDocument.defaultView?.addEventListener("message", this.onPageMessage);
 	}
 
 	private mountInk(file: TFile, json: string | null): void {
@@ -218,11 +310,78 @@ export class HtmlPreviewView extends FileView {
 	private teardown(): void {
 		this.ink?.destroy();
 		this.ink = null;
+		this.findBar?.destroy();
+		this.findBar = null;
 		this.annotateAction.removeClass("is-active");
+		this.mounted?.iframe.ownerDocument.defaultView?.removeEventListener("message", this.onPageMessage);
 		this.mounted?.revoke();
 		this.mounted = null;
 		this.blobs?.revokeAll();
 		this.blobs = null;
+	}
+}
+
+/** Floating find bar, like the one over a Markdown note: Enter next, Shift+Enter previous, Esc closes. */
+class FindBar {
+	private readonly el: HTMLElement;
+	private readonly input: HTMLInputElement;
+	private readonly status: HTMLElement;
+	private lastQuery = "";
+
+	constructor(
+		parent: HTMLElement,
+		private readonly actions: { search(query: string, backwards: boolean, restart: boolean): void; close(): void },
+	) {
+		this.el = parent.createDiv({ cls: "html-preview-find" });
+		this.input = this.el.createEl("input", { type: "search", placeholder: "Find in page", cls: "html-preview-find-input" });
+		this.status = this.el.createSpan({ cls: "html-preview-find-status" });
+		const button = (icon: string, label: string, run: () => void) => {
+			const b = this.el.createEl("button", { cls: "clickable-icon", attr: { "aria-label": label } });
+			setIcon(b, icon);
+			b.addEventListener("click", run);
+		};
+		button("arrow-up", "Previous (Shift+Enter)", () => this.run(true));
+		button("arrow-down", "Next (Enter)", () => this.run(false));
+		button("x", "Close (Esc)", () => this.close());
+		this.input.addEventListener("keydown", (e) => {
+			e.stopPropagation();
+			if (e.key === "Enter") {
+				e.preventDefault();
+				this.run(e.shiftKey);
+			} else if (e.key === "Escape") {
+				e.preventDefault();
+				this.close();
+			}
+		});
+		this.input.addEventListener("input", () => {
+			if (this.input.value) this.run(false);
+			else this.status.setText("");
+		});
+	}
+
+	focus(): void {
+		this.input.focus();
+		this.input.select();
+	}
+
+	setFound(found: boolean): void {
+		this.status.setText(found ? "" : "No results");
+	}
+
+	private run(backwards: boolean): void {
+		const query = this.input.value;
+		if (!query) return;
+		this.actions.search(query, backwards, query !== this.lastQuery);
+		this.lastQuery = query;
+	}
+
+	private close(): void {
+		this.destroy();
+		this.actions.close();
+	}
+
+	destroy(): void {
+		this.el.remove();
 	}
 }
 

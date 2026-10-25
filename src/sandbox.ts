@@ -1,7 +1,8 @@
 export function sandboxAttribute(allowScripts: boolean): string {
 	// Intentionally omit allow-same-origin: that token plus allow-scripts
 	// would let previewed HTML read Obsidian's origin and the vault.
-	return allowScripts ? "allow-scripts" : "";
+	// allow-modals lets Export to PDF… open the print dialog from inside the frame.
+	return allowScripts ? "allow-scripts allow-modals" : "";
 }
 
 export function sandboxContainsSameOrigin(value: string): boolean {

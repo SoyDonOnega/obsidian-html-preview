@@ -25,7 +25,16 @@ import {
 } from "../src/ink/geometry.ts";
 import { recognizeShape, straightenStroke } from "../src/ink/shapes.ts";
 import { InkHistory } from "../src/ink/history.ts";
-import { BRIDGE_SCRIPT_ID, BRIDGE_TAG, parseBridgeMessage } from "../src/ink/bridge.ts";
+import {
+	BRIDGE_SCRIPT,
+	BRIDGE_SCRIPT_ID,
+	BRIDGE_TAG,
+	findMessage,
+	MAX_FIND_LENGTH,
+	parseBridgeMessage,
+	parseFindResult,
+	printMessage,
+} from "../src/ink/bridge.ts";
 import { preparePreviewHtml, type AssetLoader, type BlobStore } from "../src/rewrite.ts";
 import { DEFAULT_SETTINGS, mergeSettings, NOTE_COLORS } from "../src/constants.ts";
 import "./dom.ts";
@@ -331,6 +340,57 @@ describe("scroll bridge", () => {
 		assert.equal(parseBridgeMessage({ [BRIDGE_TAG]: 1, type: "scroll", x: NaN, y: 2, width: 3, height: 4 }), null);
 		assert.equal(parseBridgeMessage({ type: "scroll", x: 1, y: 2, width: 3, height: 4 }), null);
 		assert.equal(parseBridgeMessage("scroll"), null);
+	});
+
+	it("builds find and print requests and reads find results", () => {
+		assert.deepEqual(findMessage("hola", true, true), { [BRIDGE_TAG]: 1, type: "find", query: "hola", backwards: true, restart: true });
+		assert.equal((findMessage("x".repeat(9999)).query as string).length, MAX_FIND_LENGTH);
+		assert.deepEqual(printMessage(), { [BRIDGE_TAG]: 1, type: "print" });
+		assert.equal(parseFindResult({ [BRIDGE_TAG]: 1, type: "found", found: false }), false);
+		assert.equal(parseFindResult({ [BRIDGE_TAG]: 1, type: "found", found: "yes" }), null);
+		assert.equal(parseFindResult({ type: "found", found: true }), null);
+	});
+
+	it("runs find and print inside the page and answers only its parent", () => {
+		const posted: unknown[] = [];
+		const finds: unknown[][] = [];
+		let printed = 0;
+		let cleared = 0;
+		let onMessage: ((e: { source: unknown; data: unknown }) => void) | null = null;
+		const parent = { postMessage: (m: unknown) => posted.push(m) };
+		const globals = {
+			document: { documentElement: {}, scrollingElement: null },
+			scrollX: 0,
+			scrollY: 0,
+			addEventListener: (type: string, fn: never) => {
+				if (type === "message") onMessage = fn;
+			},
+			parent,
+			find: (...args: unknown[]) => (finds.push(args), args[0] === "hola"),
+			print: () => void printed++,
+			getSelection: () => ({ removeAllRanges: () => void cleared++ }),
+			requestAnimationFrame: () => 0,
+			ResizeObserver: undefined,
+			scrollBy: () => undefined,
+		};
+		new Function(...Object.keys(globals), BRIDGE_SCRIPT)(...Object.values(globals));
+		assert.ok(onMessage);
+		const send = (data: unknown, source: unknown = parent) => onMessage!({ source, data });
+
+		send(findMessage("hola", false, true));
+		assert.deepEqual(finds[0], ["hola", false, false, true]);
+		assert.equal(cleared, 1, "a new query starts from the top");
+		assert.deepEqual(posted.at(-1), { [BRIDGE_TAG]: 1, type: "found", found: true });
+		send(findMessage("nada", true));
+		assert.deepEqual(posted.at(-1), { [BRIDGE_TAG]: 1, type: "found", found: false });
+		send(findMessage(""));
+		assert.equal(cleared, 2, "an empty query clears the highlight");
+
+		send(printMessage());
+		assert.equal(printed, 1);
+		send(printMessage(), { other: true });
+		send({ type: "print" });
+		assert.equal(printed, 1, "ignores other windows and untagged messages");
 	});
 });
 
