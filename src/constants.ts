@@ -39,6 +39,10 @@ export interface HtmlPreviewSettings {
 }
 
 const INK_COLORS = ["#1f1f1f", "#1d4ed8", "#dc2626"];
+/** Sticky-note fills for the Text tool: lilac, red, yellow, green (pastel, so dark text stays readable). */
+export const NOTE_COLORS = ["#e9d5ff", "#fecaca", "#fef08a", "#bbf7d0"];
+/** Text color on a sticky note. */
+export const NOTE_TEXT_COLOR = "#1f1f1f";
 
 export const DEFAULT_INK_SETTINGS: InkSettings = {
 	enabled: true,
@@ -50,7 +54,7 @@ export const DEFAULT_INK_SETTINGS: InkSettings = {
 		pen: { colors: INK_COLORS, color: 0, widths: [1.5, 2.5, 4], width: 1 },
 		highlighter: { colors: ["#facc15", "#4ade80", "#f472b6"], color: 0, widths: [10, 16, 24], width: 1 },
 		shape: { colors: INK_COLORS, color: 1, widths: [1.5, 2.5, 4], width: 1 },
-		text: { colors: INK_COLORS, color: 0, widths: [14, 18, 24], width: 1 },
+		text: { colors: NOTE_COLORS, color: 2, widths: [14, 18, 24], width: 1 },
 		eraser: { colors: [], color: 0, widths: [6, 14, 28], width: 1 },
 	},
 };
@@ -88,6 +92,13 @@ function mergePreset(raw: unknown, fallback: InkToolPreset): InkToolPreset {
 	};
 }
 
+/** Text colors became sticky-note fills; a saved palette of another length predates that and is dropped. */
+function notePreset(raw: unknown): unknown {
+	if (!raw || typeof raw !== "object") return raw;
+	const { colors, color, ...rest } = raw as Record<string, unknown>;
+	return Array.isArray(colors) && colors.length === NOTE_COLORS.length ? { colors, color, ...rest } : rest;
+}
+
 /** Merge persisted data over defaults, dropping anything malformed. */
 export function mergeSettings(raw: unknown): HtmlPreviewSettings {
 	const data = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
@@ -107,7 +118,7 @@ export function mergeSettings(raw: unknown): HtmlPreviewSettings {
 				pen: mergePreset(tools.pen, d.tools.pen),
 				highlighter: mergePreset(tools.highlighter, d.tools.highlighter),
 				shape: mergePreset(tools.shape, d.tools.shape),
-				text: mergePreset(tools.text, d.tools.text),
+				text: mergePreset(notePreset(tools.text), d.tools.text),
 				eraser: mergePreset(tools.eraser, d.tools.eraser),
 			},
 		},

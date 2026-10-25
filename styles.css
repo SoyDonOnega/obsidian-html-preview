@@ -82,6 +82,11 @@
 	user-select: none;
 }
 
+/* Sticky note: a colored card with a soft shadow, like a paper note on the page. */
+.html-preview-ink-note rect {
+	filter: drop-shadow(0 1px 1.5px rgb(0 0 0 / 0.25));
+}
+
 .html-preview-ink .is-editing {
 	opacity: 0;
 }
@@ -213,9 +218,17 @@
 	box-shadow: 0 0 0 4px color-mix(in srgb, var(--interactive-accent) 15%, transparent);
 	background: color-mix(in srgb, var(--background-primary) 90%, transparent);
 	font-family: var(--font-text);
+	box-sizing: border-box;
 	resize: none;
 	overflow: hidden;
 	white-space: pre;
+}
+
+.html-preview-ink-text-editor.is-note {
+	outline-offset: 0;
+	box-shadow:
+		0 1px 3px rgb(0 0 0 / 0.25),
+		0 0 0 4px color-mix(in srgb, var(--interactive-accent) 15%, transparent);
 }
 
 .workspace-leaf-content[data-type="html-preview"] .view-action.is-active {

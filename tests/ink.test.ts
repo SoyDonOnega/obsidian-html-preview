@@ -18,15 +18,16 @@ import {
 	resizeStroke,
 	scaleText,
 	strokeHit,
+	textBounds,
 	strokeOutlinePath,
 	translateItem,
 	unionBounds,
 } from "../src/ink/geometry.ts";
-import { recognizeShape } from "../src/ink/shapes.ts";
+import { recognizeShape, straightenStroke } from "../src/ink/shapes.ts";
 import { InkHistory } from "../src/ink/history.ts";
 import { BRIDGE_SCRIPT_ID, BRIDGE_TAG, parseBridgeMessage } from "../src/ink/bridge.ts";
 import { preparePreviewHtml, type AssetLoader, type BlobStore } from "../src/rewrite.ts";
-import { DEFAULT_SETTINGS, mergeSettings } from "../src/constants.ts";
+import { DEFAULT_SETTINGS, mergeSettings, NOTE_COLORS } from "../src/constants.ts";
 import "./dom.ts";
 
 function stroke(points: number[], extra: Partial<StrokeItem> = {}): StrokeItem {
@@ -68,6 +69,18 @@ describe("ink document", () => {
 		assert.deepEqual((parsed.items[0] as StrokeItem).points, [1.23, 2, 0.5, 10, 20, 1]);
 		assert.equal((parsed.items[0] as StrokeItem).closed, true);
 		assert.deepEqual(parsed.items[1], text);
+	});
+
+	it("keeps sticky-note fills and pads the note around its text", () => {
+		const note: TextItem = { type: "text", id: "n", x: 10, y: 20, text: "hola", color: "#1f1f1f", size: 20, fill: "#FEF08A" };
+		const raw = JSON.stringify({ format: "html-preview-ink", version: 1, items: [note, { ...note, id: "m", fill: "yellow" }] });
+		const [kept, dropped] = parseInkDocument(raw)!.items as TextItem[];
+		assert.equal(kept!.fill, "#fef08a");
+		assert.equal(dropped!.fill, undefined, "invalid fill falls back to plain text");
+		const plain = textBounds({ ...note, fill: undefined });
+		const padded = textBounds(note);
+		assert.equal(plain.minX - padded.minX, 10, "half the font size of margin");
+		assert.equal(padded.maxY - plain.maxY, 10);
 	});
 
 	it("keeps the shape kind of Shape-tool strokes and loads files without it", () => {
@@ -246,6 +259,28 @@ describe("shape recognition", () => {
 		assert.equal(recognizeShape(circle)?.kind, "ellipse");
 	});
 
+	it("straightens nearly straight pen and highlighter strokes", () => {
+		const wobbly = trace([[0, 0], [300, 8]], 40, 2);
+		const line = straightenStroke(wobbly, 40);
+		assert.ok(line);
+		assert.equal(line.length, 6, "two points");
+		assert.deepEqual([line[0], line[1], line[3], line[4]], [0, 0, 300, 0], "snapped horizontal");
+
+		const pressured = [0, 0, 0.2, 100, 1, 0.4, 200, 0, 0.6];
+		assert.ok(Math.abs(straightenStroke(pressured, 40)![2]! - 0.4) < 1e-9, "keeps the mean pressure");
+
+		const diagonal = straightenStroke(trace([[0, 0], [200, 120]], 30, 1), 40);
+		assert.deepEqual([diagonal![3], diagonal![4]], [200, 120], "off-axis lines keep their angle");
+	});
+
+	it("does not straighten handwriting, curves or back-and-forth passes", () => {
+		assert.equal(straightenStroke(trace([[0, 0], [30, 1]], 10), 40), null, "short strokes");
+		const arc: number[] = [];
+		for (let i = 0; i <= 30; i++) arc.push(i * 10, Math.sin((i / 30) * Math.PI) * 40, 0.5);
+		assert.equal(straightenStroke(arc, 40), null, "curves");
+		assert.equal(straightenStroke(trace([[0, 0], [200, 0], [50, 2], [250, 0]], 20), 40), null, "back and forth");
+	});
+
 	it("leaves scribbles alone", () => {
 		const scribble: number[] = [];
 		for (let i = 0; i < 80; i++) scribble.push(i * 3, (i % 2) * 40, 0.5);
@@ -312,5 +347,16 @@ describe("settings", () => {
 		assert.deepEqual(merged.ink.tools.pen.colors, ["#abcdef", ...DEFAULT_SETTINGS.ink.tools.pen.colors.slice(1)]);
 		assert.equal(merged.ink.tools.pen.width, DEFAULT_SETTINGS.ink.tools.pen.width);
 		assert.deepEqual(mergeSettings(null), DEFAULT_SETTINGS);
+	});
+
+	it("replaces a saved three-color text palette with the four note colors", () => {
+		const old = mergeSettings({ ink: { tools: { text: { colors: ["#1f1f1f", "#1d4ed8", "#dc2626"], color: 1, width: 2 } } } });
+		assert.deepEqual(old.ink.tools.text.colors, NOTE_COLORS);
+		assert.equal(old.ink.tools.text.color, 2, "yellow by default");
+		assert.equal(old.ink.tools.text.width, 2, "the size choice is kept");
+		const custom = ["#ffffff", ...NOTE_COLORS.slice(1)];
+		const kept = mergeSettings({ ink: { tools: { text: { colors: custom, color: 0 } } } });
+		assert.deepEqual(kept.ink.tools.text.colors, custom);
+		assert.equal(kept.ink.tools.text.color, 0);
 	});
 });

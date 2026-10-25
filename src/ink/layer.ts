@@ -1,4 +1,4 @@
-import type { InkPresetTool, InkSettings, InkToolId } from "../constants";
+import { NOTE_TEXT_COLOR, type InkPresetTool, type InkSettings, type InkToolId } from "../constants";
 import { parseBridgeMessage, pingMessage, scrollByMessage } from "./bridge";
 import {
 	boundsOfPoints,
@@ -15,7 +15,9 @@ import {
 	scaleText,
 	simplifyIndices,
 	strokeOutlinePath,
+	NOTE_PADDING,
 	TEXT_LINE_HEIGHT,
+	textBounds,
 	textLines,
 	translateItem,
 	type Bounds,
@@ -31,7 +33,7 @@ import {
 	type StrokeItem,
 	type TextItem,
 } from "./model";
-import { recognizeShape } from "./shapes";
+import { recognizeShape, straightenStroke } from "./shapes";
 import { InkToolbar, presetFor } from "./toolbar";
 
 const SVG_NS = "http://www.w3.org/2000/svg";
@@ -40,6 +42,8 @@ const SELECTION_PAD_PX = 6;
 const HANDLE_PX = 7;
 const PICK_PX = 6;
 const TAP_PX = 3;
+/** Pen and highlighter strokes shorter than this on screen are never straightened (handwriting). */
+const STRAIGHTEN_MIN_PX = 40;
 const SAVE_DELAY_MS = 700;
 const LASER_FADE_MS = 900;
 const LASER_COLOR = "#ff3b30";
@@ -198,6 +202,7 @@ export class InkLayer {
 	setVisible(on: boolean): void {
 		this.visibleOn = on;
 		this.svg.toggleClass("is-hidden", !on);
+		if (on) this.refitNotes();
 		if (!on && this.editingOn) this.setEditing(false);
 	}
 
@@ -284,6 +289,7 @@ export class InkLayer {
 			this.iframe.style.removeProperty("transform");
 		}
 		this.applyTransform();
+		this.refitNotes();
 	}
 
 	private applyTransform(): void {
@@ -361,7 +367,9 @@ export class InkLayer {
 		const item = this.selectedItem();
 		if (!item || !(tool === "shape" ? isEditableShape(item) : tool === "text" && item.type === "text")) return;
 		const { color, width } = this.current(tool);
-		const next: InkItem = what === "color" ? { ...item, color } : item.type === "text" ? { ...item, size: width } : { ...item, width };
+		let next: InkItem;
+		if (item.type === "text") next = what === "color" ? { ...item, color: NOTE_TEXT_COLOR, fill: color } : { ...item, size: width };
+		else next = what === "color" ? { ...item, color } : { ...item, width };
 		this.commit(this.replaceItems(new Map([[item.id, next]])));
 	}
 
@@ -468,9 +476,41 @@ export class InkLayer {
 				span.textContent = line || " ";
 				text.appendChild(span);
 			});
-			return text;
+			if (!item.fill) return text;
+			const note = this.svgEl("g", {});
+			note.classList.add("html-preview-ink-note");
+			note.appendChild(this.svgEl("rect", { fill: item.fill, rx: item.size * 0.25 }));
+			note.appendChild(text);
+			// Measure the text in place; renderItems() moves the note to its slot.
+			this.inkGroup.appendChild(note);
+			this.fitNote(note, item);
+			return note;
 		}
 		return this.strokeElement(item);
+	}
+
+	/** Notes created while the layer was hidden or detached were sized from an estimate; measure them now. */
+	private refitNotes(): void {
+		for (const { item, el } of this.rendered.values()) if (item.type === "text" && item.fill) this.fitNote(el as SVGGElement, item);
+	}
+
+	/** Size a sticky note's background to its rendered text (estimated while the layer is hidden). */
+	private fitNote(note: SVGGElement, item: TextItem): void {
+		const rect = note.querySelector("rect");
+		const text = note.querySelector("text");
+		if (!rect || !text) return;
+		const pad = item.size * NOTE_PADDING;
+		let b = textBounds(item);
+		try {
+			const box = text.getBBox();
+			if (box.width > 0) b = { minX: box.x - pad, minY: Math.min(item.y, box.y) - pad, maxX: box.x + box.width + pad, maxY: box.y + box.height + pad };
+		} catch {
+			// Not rendered (hidden layer); keep the estimate.
+		}
+		rect.setAttribute("x", String(b.minX));
+		rect.setAttribute("y", String(b.minY));
+		rect.setAttribute("width", String(b.maxX - b.minX));
+		rect.setAttribute("height", String(b.maxY - b.minY));
 	}
 
 	private strokeElement(stroke: Pick<StrokeItem, "tool" | "color" | "width" | "points" | "closed">, el?: SVGPathElement): SVGPathElement {
@@ -776,6 +816,7 @@ export class InkLayer {
 		const shape = g.tool === "shape" ? recognizeShape(points) : null;
 		if (shape) points = shape.points;
 		else if (g.tool === "shape") points = simplifyIndices(points, 1 / this.scale).flatMap((i) => [points[i * 3]!, points[i * 3 + 1]!, 0.5]);
+		else points = straightenStroke(points, STRAIGHTEN_MIN_PX / this.scale) ?? points;
 		// A tap is a dot for the pen, but nothing for line-based tools.
 		if (points.length === 3 && g.tool !== "pen") return;
 		const item: StrokeItem = { type: "stroke", id: newItemId(), tool: style.tool, color: style.color, width: style.width, points };
@@ -905,7 +946,8 @@ export class InkLayer {
 
 	private openTextEditorAt(point: [number, number]): void {
 		const { color, width } = this.current("text");
-		this.openTextEditor({ type: "text", id: newItemId(), x: point[0], y: point[1] - width / 2, text: "", color, size: width }, false);
+		const item: TextItem = { type: "text", id: newItemId(), x: point[0], y: point[1] - width / 2, text: "", color: NOTE_TEXT_COLOR, size: width, fill: color };
+		this.openTextEditor(item, false);
 	}
 
 	/** Edit a text box in place: the editor sits exactly over the text, at the page's scale. */
@@ -939,20 +981,33 @@ export class InkLayer {
 		if (!editor) return;
 		if (!editor.existing) {
 			const { color, width } = this.current("text");
-			editor.item = { ...editor.item, color, size: width };
+			editor.item = { ...editor.item, fill: color, size: width };
 		}
 		editor.el.style.color = editor.item.color;
-		editor.el.style.fontSize = `${editor.item.size * this.scale}px`;
+		// A note is typed on its own color, so it already looks like the finished note.
+		editor.el.toggleClass("is-note", !!editor.item.fill);
+		if (editor.item.fill) editor.el.style.backgroundColor = editor.item.fill;
+		else editor.el.style.removeProperty("background-color");
 		editor.el.style.lineHeight = String(TEXT_LINE_HEIGHT);
-		this.sizeTextEditor();
+		this.positionTextEditor();
+	}
+
+	/** Screen-pixel margin of a note being typed, matching the rendered note's padding. */
+	private textEditorPad(): number {
+		const item = this.textEditor?.item;
+		return item?.fill ? item.size * NOTE_PADDING * this.scale : 0;
 	}
 
 	private positionTextEditor(): void {
 		const editor = this.textEditor;
 		if (!editor) return;
-		editor.el.style.left = `${(editor.item.x - this.scroll.x) * this.scale}px`;
-		editor.el.style.top = `${(editor.item.y - this.scroll.y) * this.scale}px`;
+		const pad = this.textEditorPad();
+		editor.el.style.left = `${(editor.item.x - this.scroll.x) * this.scale - pad}px`;
+		editor.el.style.top = `${(editor.item.y - this.scroll.y) * this.scale - pad}px`;
+		editor.el.style.padding = `${pad}px`;
+		editor.el.style.borderRadius = `${editor.item.size * 0.25 * this.scale}px`;
 		editor.el.style.fontSize = `${editor.item.size * this.scale}px`;
+		this.sizeTextEditor();
 	}
 
 	private sizeTextEditor(): void {
@@ -960,7 +1015,7 @@ export class InkLayer {
 		if (!el) return;
 		const lines = el.value.split("\n");
 		el.rows = Math.max(1, lines.length);
-		el.style.width = `${Math.max(4, ...lines.map((l) => l.length + 1))}ch`;
+		el.style.width = `calc(${Math.max(4, ...lines.map((l) => l.length + 1))}ch + ${2 * this.textEditorPad()}px)`;
 	}
 
 	private commitTextEditor(): void {
