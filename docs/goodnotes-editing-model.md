@@ -99,5 +99,7 @@ needed for this work.
 - Not yet implemented: pinch zoom, rotating shapes, handwriting
   search/OCR, stickers/elements, flattened export (HTML/PDF with ink burned in),
   and Apple Pencil double-tap (not exposed to web content).
-- The sidecar moves with its HTML file on rename or move. It is **not** deleted
-  when the HTML file is deleted, so annotations are never lost silently.
+- The sidecar moves with its HTML file on rename or move. Deleting the page
+  from the view's ⋯ menu (*Delete file*) deletes both after a confirmation that
+  names the annotations. Deleting the HTML anywhere else (file explorer) leaves
+  the sidecar in place, so annotations are never lost silently.

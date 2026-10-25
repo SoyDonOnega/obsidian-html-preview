@@ -1,4 +1,4 @@
-import { FileView, Notice, TFile, WorkspaceLeaf } from "obsidian";
+import { App, FileView, Menu, Modal, Notice, Setting, TFile, WorkspaceLeaf } from "obsidian";
 import { vaultAssetLoader, MemoryBlobStore } from "./assets";
 import { HTML_EXTENSIONS, VIEW_TYPE_HTML_PREVIEW, type HtmlPreviewSettings } from "./constants";
 import { InkLayer } from "./ink/layer";
@@ -49,6 +49,40 @@ export class HtmlPreviewView extends FileView {
 	async onClose(): Promise<void> {
 		await this.ink?.flush();
 		this.teardown();
+	}
+
+	onPaneMenu(menu: Menu, source: string): void {
+		super.onPaneMenu(menu, source);
+		const file = this.file;
+		if (!file) return;
+		menu.addItem((item) =>
+			item
+				.setSection("danger")
+				.setTitle("Delete file")
+				.setIcon("trash-2")
+				.setWarning(true)
+				.onClick(() => this.confirmDelete(file)),
+		);
+	}
+
+	/** Delete the page and its annotations together, so no orphan sidecar is left behind. */
+	private confirmDelete(file: TFile): void {
+		const sidecar = this.app.vault.getAbstractFileByPath(sidecarPathFor(file.path));
+		const annotations = sidecar instanceof TFile ? sidecar : null;
+		new ConfirmDeleteModal(this.app, file, annotations !== null, async () => {
+			try {
+				// Write pending ink and drop the layer first, so nothing recreates the sidecar afterwards.
+				await this.ink?.flush();
+				this.teardown();
+				// Sidecar first: trashing the page is a rename that would otherwise drag the sidecar along.
+				if (annotations) await this.app.fileManager.trashFile(annotations);
+				await this.app.fileManager.trashFile(file);
+			} catch (error) {
+				new Notice(`HTML Preview: could not delete ${file.path}.`);
+				console.error("HTML Preview: failed to delete file", error);
+				void this.reload();
+			}
+		}).open();
 	}
 
 	async onLoadFile(file: TFile): Promise<void> {
@@ -189,5 +223,41 @@ export class HtmlPreviewView extends FileView {
 		this.mounted = null;
 		this.blobs?.revokeAll();
 		this.blobs = null;
+	}
+}
+
+class ConfirmDeleteModal extends Modal {
+	constructor(
+		app: App,
+		private readonly file: TFile,
+		private readonly withAnnotations: boolean,
+		private readonly onConfirm: () => Promise<void>,
+	) {
+		super(app);
+	}
+
+	onOpen(): void {
+		this.titleEl.setText("Delete file");
+		this.contentEl.createEl("p", {
+			text: this.withAnnotations
+				? `Delete “${this.file.name}” and its annotations (“${this.file.name}.annotations.json”)?`
+				: `Delete “${this.file.name}”?`,
+		});
+		this.contentEl.createEl("p", { cls: "setting-item-description", text: "They go where Obsidian sends deleted files (Settings → Files & Links)." });
+		new Setting(this.contentEl)
+			.addButton((button) => button.setButtonText("Cancel").onClick(() => this.close()))
+			.addButton((button) =>
+				button
+					.setButtonText("Delete")
+					.setWarning()
+					.onClick(() => {
+						this.close();
+						void this.onConfirm();
+					}),
+			);
+	}
+
+	onClose(): void {
+		this.contentEl.empty();
 	}
 }

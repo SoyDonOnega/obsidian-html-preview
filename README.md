@@ -86,7 +86,7 @@ Click the ✏️ **Annotate** action in the view header (or run *HTML Preview: T
 
 Each tool keeps three favorite colors and three sizes; click the active color to change it. Undo/redo with `Ctrl/Cmd+Z` / `Ctrl/Cmd+Shift+Z`. While annotating, the mouse wheel or two fingers scroll the page.
 
-Ink is saved to `page.html.annotations.json` next to `page.html` and moves with it when you rename or move the page. Once a page has ink, its layout width is fixed and scaled to fit the pane, so ink stays aligned at any window size.
+Ink is saved to `page.html.annotations.json` next to `page.html` and moves with it when you rename or move the page. **Delete file** in the view's ⋯ menu asks for confirmation, then deletes the page and its annotations together (to wherever Obsidian sends deleted files). Once a page has ink, its layout width is fixed and scaled to fit the pane, so ink stays aligned at any window size.
 
 How the tools were modelled on GoodNotes is written up in [docs/goodnotes-editing-model.md](docs/goodnotes-editing-model.md).
 
