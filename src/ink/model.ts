@@ -42,6 +42,8 @@ export interface TextItem {
 	text: string;
 	color: string;
 	size: number;
+	/** Sticky-note background; absent on plain text from older files. */
+	fill?: string;
 }
 
 export type InkItem = StrokeItem | TextItem;
@@ -111,7 +113,9 @@ function parseText(raw: Record<string, unknown>, id: string): TextItem | null {
 	const y = finite(raw.y, -MAX_COORD, MAX_COORD);
 	const size = finite(raw.size, 4, 200);
 	if (x === null || y === null || size === null) return null;
-	return { type: "text", id, x, y, text: raw.text.slice(0, MAX_TEXT_LENGTH), color: raw.color.toLowerCase(), size };
+	const item: TextItem = { type: "text", id, x, y, text: raw.text.slice(0, MAX_TEXT_LENGTH), color: raw.color.toLowerCase(), size };
+	if (isColor(raw.fill)) item.fill = raw.fill.toLowerCase();
+	return item;
 }
 
 /**

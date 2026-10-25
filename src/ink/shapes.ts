@@ -52,6 +52,32 @@ export function recognizeShape(points: number[]): RecognizedShape | null {
 	return null;
 }
 
+/**
+ * A nearly straight freehand pen or highlighter stroke as a clean two-point
+ * line (axis-snapped like the Shape tool), or null. Short strokes (`minLength`)
+ * and back-and-forth passes are left alone so handwriting is never touched.
+ */
+export function straightenStroke(points: number[], minLength: number): number[] | null {
+	const n = pointCount(points);
+	if (n < 2) return null;
+	const sx = points[0]!;
+	const sy = points[1]!;
+	const ex = points[(n - 1) * 3]!;
+	const ey = points[(n - 1) * 3 + 1]!;
+	const chord = Math.hypot(ex - sx, ey - sy);
+	if (chord < minLength || pathLength(points) / chord > 1.15) return null;
+	let deviation = 0;
+	let pressure = 0;
+	for (let i = 0; i < n; i++) {
+		deviation = Math.max(deviation, distanceToSegment(points[i * 3]!, points[i * 3 + 1]!, sx, sy, ex, ey));
+		pressure += points[i * 3 + 2]!;
+	}
+	if (deviation > Math.max(3, chord * 0.06)) return null;
+	const line = snapLine(sx, sy, ex, ey);
+	line[2] = line[5] = pressure / n;
+	return line;
+}
+
 function snapLine(sx: number, sy: number, ex: number, ey: number): number[] {
 	const angle = Math.atan2(ey - sy, ex - sx);
 	const quarter = Math.PI / 2;

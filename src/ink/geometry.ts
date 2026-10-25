@@ -9,6 +9,8 @@ export interface Bounds {
 
 export const TEXT_LINE_HEIGHT = 1.3;
 const TEXT_CHAR_WIDTH = 0.56;
+/** Sticky-note margin around its text, as a fraction of the font size. */
+export const NOTE_PADDING = 0.5;
 
 const fmt = (n: number) => (Math.round(n * 100) / 100).toString();
 
@@ -120,11 +122,12 @@ export function textLines(item: TextItem): string[] {
 export function textBounds(item: TextItem): Bounds {
 	const lines = textLines(item);
 	const longest = lines.reduce((max, line) => Math.max(max, line.length), 1);
+	const pad = item.fill ? item.size * NOTE_PADDING : 0;
 	return {
-		minX: item.x,
-		minY: item.y,
-		maxX: item.x + longest * item.size * TEXT_CHAR_WIDTH,
-		maxY: item.y + lines.length * item.size * TEXT_LINE_HEIGHT,
+		minX: item.x - pad,
+		minY: item.y - pad,
+		maxX: item.x + longest * item.size * TEXT_CHAR_WIDTH + pad,
+		maxY: item.y + lines.length * item.size * TEXT_LINE_HEIGHT + pad,
 	};
 }
 

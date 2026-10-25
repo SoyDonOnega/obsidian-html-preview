@@ -77,11 +77,11 @@ Click the ✏️ **Annotate** action in the view header (or run *HTML Preview: T
 
 | Tool | Key | Notes |
 |---|---|---|
-| Pen | `P` | Pressure-sensitive with a stylus. |
-| Highlighter | `H` | Translucent and drawn under the ink. Hold Shift (or turn on *Straight highlighter*) for straight lines. |
+| Pen | `P` | Pressure-sensitive with a stylus. A nearly straight stroke longer than 40 px becomes a straight line (snapped to horizontal/vertical within ±10°); handwriting is left alone. |
+| Highlighter | `H` | Translucent and drawn under the ink. Nearly straight passes are straightened like the pen. Hold Shift (or turn on *Straight highlighter*) to always draw straight. |
 | Eraser | `E` | Erases only the ink it touches; the rest of the stroke stays. *Highlighter only* and *clear all* (tap twice). Text boxes are not erased. A stylus's eraser end always erases. |
 | Shape | `S` | Rough lines, triangles, rectangles, ellipses and polygons become clean shapes. Click a shape to edit it: drag to move; rectangles and ellipses resize from the corner and side handles; lines, triangles and polygons have a handle on each vertex. Colors and sizes apply to the selected shape. `Delete` removes it. |
-| Text | `T` | Click to add a text box. Click a box to select it (drag to move, corner handle for the font size, colors and sizes apply to it, `Delete` removes it); click it again to edit the text. `Ctrl/Cmd+Enter` or `Esc` finishes. |
+| Text | `T` | Text boxes are sticky notes in four colors (lilac, red, yellow, green). Click to add one. Click a box to select it (drag to move, corner handle for the font size, colors and sizes apply to it, `Delete` removes it); click it again to edit the text. `Ctrl/Cmd+Enter` or `Esc` finishes. |
 | Laser | `K` | A temporary pointer trail that is never saved. |
 
 Each tool keeps three favorite colors and three sizes; click the active color to change it. Undo/redo with `Ctrl/Cmd+Z` / `Ctrl/Cmd+Shift+Z`. While annotating, the mouse wheel or two fingers scroll the page.
