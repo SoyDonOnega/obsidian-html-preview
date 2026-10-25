@@ -13,11 +13,9 @@ export interface ToolbarActions {
 	selectColor(index: number): void;
 	editColor(index: number, color: string): void;
 	selectWidth(index: number): void;
-	toggle(option: "drawAndHold" | "straightHighlighter" | "eraseHighlighterOnly" | "partialEraser"): void;
+	toggle(option: "straightHighlighter" | "eraseHighlighterOnly"): void;
 	undo(): void;
 	redo(): void;
-	recolorSelection(color: string): void;
-	duplicateSelection(): void;
 	deleteSelection(): void;
 	clearAll(): void;
 	done(): void;
@@ -27,19 +25,19 @@ const TOOLS: { id: InkToolId; icon: string; label: string; key: string }[] = [
 	{ id: "pen", icon: "pen", label: "Pen", key: "P" },
 	{ id: "highlighter", icon: "highlighter", label: "Highlighter", key: "H" },
 	{ id: "eraser", icon: "eraser", label: "Eraser", key: "E" },
-	{ id: "lasso", icon: "lasso-select", label: "Lasso", key: "L" },
 	{ id: "shape", icon: "shapes", label: "Shape", key: "S" },
 	{ id: "text", icon: "type", label: "Text", key: "T" },
 	{ id: "laser", icon: "zap", label: "Laser pointer", key: "K" },
 ];
 
 export function presetFor(tool: InkToolId): InkPresetTool | null {
-	return tool === "lasso" || tool === "laser" ? null : tool;
+	return tool === "laser" ? null : tool;
 }
 
 /**
  * GoodNotes-like toolbar: tools, then the active tool's three favorite colors
  * and sizes, then contextual options. Tapping the active color edits it.
+ * With a shape or text box selected, colors and sizes apply to it.
  */
 export class InkToolbar {
 	readonly el: HTMLElement;
@@ -128,14 +126,10 @@ export class InkToolbar {
 			);
 
 		switch (settings.tool) {
-			case "pen":
-				toggle("timer", "Draw and hold to snap shapes", settings.drawAndHold, "drawAndHold");
-				break;
 			case "highlighter":
 				toggle("minus", "Draw straight lines (or hold Shift)", settings.straightHighlighter, "straightHighlighter");
 				break;
 			case "eraser": {
-				toggle("scissors", "Precision eraser (erase part of a stroke)", settings.eraserMode === "partial", "partialEraser");
 				toggle("highlighter", "Erase highlighter only", settings.eraseHighlighterOnly, "eraseHighlighterOnly");
 				const clear = this.button(this.optionsEl, "trash-2", "Clear all annotations", () => {
 					if (Date.now() < this.clearArmedUntil) {
@@ -150,18 +144,10 @@ export class InkToolbar {
 				});
 				break;
 			}
-			case "lasso": {
-				if (!state.hasSelection) break;
-				const color = this.button(this.optionsEl, "palette", "Recolor selection", () => picker.click());
-				const picker = color.createEl("input", { type: "color", cls: "html-preview-ink-picker" });
-				picker.value = settings.tools.pen.colors[settings.tools.pen.color] ?? "#000000";
-				picker.tabIndex = -1;
-				picker.addEventListener("click", (e) => e.stopPropagation());
-				picker.addEventListener("change", () => this.actions.recolorSelection(picker.value));
-				this.button(this.optionsEl, "copy", "Duplicate selection", () => this.actions.duplicateSelection());
-				this.button(this.optionsEl, "trash-2", "Delete selection", () => this.actions.deleteSelection());
+			case "shape":
+			case "text":
+				if (state.hasSelection) this.button(this.optionsEl, "trash-2", "Delete (Delete key)", () => this.actions.deleteSelection());
 				break;
-			}
 		}
 		this.optionsEl.toggleClass("is-hidden", this.optionsEl.childElementCount === 0);
 	}

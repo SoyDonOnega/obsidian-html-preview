@@ -17,6 +17,9 @@ const MAX_COORD = 1_000_000;
 
 export type StrokeTool = "pen" | "highlighter" | "shape";
 
+export const SHAPE_KINDS = ["line", "triangle", "rectangle", "quad", "ellipse", "polygon"] as const;
+export type ShapeKind = (typeof SHAPE_KINDS)[number];
+
 export interface StrokeItem {
 	type: "stroke";
 	id: string;
@@ -27,6 +30,8 @@ export interface StrokeItem {
 	points: number[];
 	/** Closed polyline (recognized rectangle, ellipse, …). */
 	closed?: boolean;
+	/** Recognized shape, kept so the shape stays editable as that shape. Absent on older files. */
+	shape?: ShapeKind;
 }
 
 export interface TextItem {
@@ -95,6 +100,7 @@ function parseStroke(raw: Record<string, unknown>, id: string): StrokeItem | nul
 	}
 	const stroke: StrokeItem = { type: "stroke", id, tool, color: raw.color.toLowerCase(), width, points };
 	if (raw.closed === true) stroke.closed = true;
+	if (tool === "shape" && (SHAPE_KINDS as readonly unknown[]).includes(raw.shape)) stroke.shape = raw.shape as ShapeKind;
 	return stroke;
 }
 

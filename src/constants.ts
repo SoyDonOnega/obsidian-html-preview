@@ -4,8 +4,7 @@ export const HTML_EXTENSIONS = ["html", "htm"] as const;
 export const MAX_ASSET_BYTES = 16 * 1024 * 1024;
 
 export type InkPresetTool = "pen" | "highlighter" | "shape" | "text" | "eraser";
-export type InkToolId = InkPresetTool | "lasso" | "laser";
-export type EraserMode = "stroke" | "partial";
+export type InkToolId = InkPresetTool | "laser";
 
 /** GoodNotes-style favorites: three colors and three sizes per tool. */
 export interface InkToolPreset {
@@ -21,11 +20,8 @@ export interface InkSettings {
 	enabled: boolean;
 	/** Only a stylus draws; touch scrolls (GoodNotes "Stylus mode"). */
 	stylusOnly: boolean;
-	/** Pausing at the end of a pen stroke snaps it into a shape. */
-	drawAndHold: boolean;
 	/** Highlighter always draws straight lines. */
 	straightHighlighter: boolean;
-	eraserMode: EraserMode;
 	eraseHighlighterOnly: boolean;
 	tool: InkToolId;
 	tools: Record<InkPresetTool, InkToolPreset>;
@@ -47,9 +43,7 @@ const INK_COLORS = ["#1f1f1f", "#1d4ed8", "#dc2626"];
 export const DEFAULT_INK_SETTINGS: InkSettings = {
 	enabled: true,
 	stylusOnly: false,
-	drawAndHold: true,
 	straightHighlighter: false,
-	eraserMode: "stroke",
 	eraseHighlighterOnly: false,
 	tool: "pen",
 	tools: {
@@ -67,7 +61,7 @@ export const DEFAULT_SETTINGS: HtmlPreviewSettings = {
 	ink: DEFAULT_INK_SETTINGS,
 };
 
-const INK_TOOL_IDS: InkToolId[] = ["pen", "highlighter", "shape", "text", "eraser", "lasso", "laser"];
+const INK_TOOL_IDS: InkToolId[] = ["pen", "highlighter", "shape", "text", "eraser", "laser"];
 const COLOR = /^#[0-9a-f]{6}$/i;
 
 function bool(value: unknown, fallback: boolean): boolean {
@@ -106,9 +100,7 @@ export function mergeSettings(raw: unknown): HtmlPreviewSettings {
 		ink: {
 			enabled: bool(ink.enabled, d.enabled),
 			stylusOnly: bool(ink.stylusOnly, d.stylusOnly),
-			drawAndHold: bool(ink.drawAndHold, d.drawAndHold),
 			straightHighlighter: bool(ink.straightHighlighter, d.straightHighlighter),
-			eraserMode: ink.eraserMode === "partial" ? "partial" : "stroke",
 			eraseHighlighterOnly: bool(ink.eraseHighlighterOnly, d.eraseHighlighterOnly),
 			tool: INK_TOOL_IDS.includes(ink.tool as InkToolId) ? (ink.tool as InkToolId) : d.tool,
 			tools: {

@@ -68,12 +68,11 @@ needed for this work.
 | Ink follows the page | A tiny inline scroll bridge in the preview posts numeric scroll offsets. The parent checks the source window and every field. | `src/ink/bridge.ts` |
 | Fixed page geometry | Once a page has ink, its layout width is locked (`canvas.width`) and scaled to fit the leaf, so ink stays aligned at any window size. | `InkLayer.layout()` |
 | Pressure pen | A variable-width filled outline (normal offsets × pressure, quadratic smoothing, round caps). | `strokeOutlinePath()` |
-| Highlighter under ink | A separate group at 40 % opacity. Strokes inside it are opaque, so overlaps don't darken. Straight-line option, Shift, and hold. | `layer.ts`, `styles.css` |
-| Draw and hold | A 550 ms dwell timer that resets when the pointer moves more than 3 px. Then `recognizeShape()`, falling back to a straight line. A snapped line keeps following the pointer. | `armHold()` |
-| Shape tool | Recognizes lines (axis snap ±10°), triangles, rectangles (snapped square to the axes), quadrilaterals, ellipses (bounding-ellipse fit error < 0.2) and polygons with 5–8 sides. | `src/ink/shapes.ts` |
-| Eraser modes | Whole-stroke, or precision: densify, cut the points under the eraser, keep the remaining runs. A cut closed shape becomes one open stroke. *Highlighter only*. *Clear all* with a second confirming tap. A stylus's eraser end always erases. | `eraseFromStroke()` |
-| Lasso | Point-in-polygon test; an item is selected when at least 50 % of it is inside. Move, uniform resize from the corner handle (widths scale), recolor, duplicate, delete. | `itemInLasso()`, `scaleItem()` |
-| Text boxes | A textarea editor positioned over the page. The committed text is rendered as SVG `<text>` through `textContent` only, never as HTML. | `openTextEditorAt()` |
+| Highlighter under ink | A separate group at 40 % opacity. Strokes inside it are opaque, so overlaps don't darken. Straight-line option and Shift. | `layer.ts`, `styles.css` |
+| Shape tool | Recognizes lines (axis snap ±10°), triangles, rectangles (snapped square to the axes), quadrilaterals, ellipses (bounding-ellipse fit error < 0.2) and polygons with 5–8 sides, on release. The kind is stored (`shape`), so the shape stays editable. | `src/ink/shapes.ts` |
+| Editing shapes | Click a Shape-tool stroke to select it. Drag inside the frame to move. Rectangles, ellipses and unrecognized shapes resize per axis from 8 box handles (width unchanged); lines, triangles, quadrilaterals and polygons have one handle per vertex. Palette taps restyle the selection. Pen and highlighter ink is not editable. | `startEdit()`, `resizeStroke()`, `moveVertex()` |
+| Eraser | Precision only: densify, cut the points under the eraser, keep the remaining runs. A cut closed shape becomes one open stroke and loses its shape kind. Text boxes are skipped. *Highlighter only*. *Clear all* with a second confirming tap. A stylus's eraser end always erases. | `eraseFromStroke()` |
+| Text boxes | Click empty space to place one. Click a box to select it (move, font size from the corner handle, palette restyles it), click again to edit it in a framed textarea over the text. The committed text is rendered as SVG `<text>` through `textContent` only, never as HTML. | `openTextEditor()`, `scaleText()` |
 | Laser pointer | A glowing overlay path that fades after 0.9 s and never reaches the document. | `finishDraw()` |
 | Favorites | Three colors and three sizes per tool, persisted in plugin settings. Tapping the active swatch opens a color picker. | `src/ink/toolbar.ts`, `constants.ts` |
 | Read-only vs. editing | Ink is always visible. Pointer events reach it only in Annotate mode (header ✏️ action or command). | `setEditing()` |
@@ -82,9 +81,9 @@ needed for this work.
 
 ### Keyboard (while annotating)
 
-`P` pen · `H` highlighter · `E` eraser · `L` lasso · `S` shape · `T` text ·
+`P` pen · `H` highlighter · `E` eraser · `S` shape · `T` text ·
 `K` laser · `Ctrl/Cmd+Z` undo · `Ctrl/Cmd+Shift+Z` or `Ctrl/Cmd+Y` redo ·
-`Ctrl/Cmd+A` select all · `Ctrl/Cmd+D` duplicate · `Delete` delete selection ·
+`Delete` delete the selected shape or text box ·
 `Esc` clear selection, then leave annotate mode.
 
 ## Deliberate differences and not implemented (yet)
@@ -94,7 +93,9 @@ needed for this work.
   rather than misaligned.
 - Ink anchors to the document's scroll. Content that scrolls inside a nested
   `overflow: auto` element is not tracked.
-- Not yet implemented: pinch zoom, rotating shapes or selections, handwriting
+- Left out on purpose: the lasso (multi-object selection), draw and hold, and
+  whole-stroke erasing. Only shapes and text boxes are editable objects.
+- Not yet implemented: pinch zoom, rotating shapes, handwriting
   search/OCR, stickers/elements, flattened export (HTML/PDF with ink burned in),
   and Apple Pencil double-tap (not exposed to web content).
 - The sidecar moves with its HTML file on rename or move. It is **not** deleted

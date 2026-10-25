@@ -1,12 +1,13 @@
 import { boundsOfPoints, densify, distanceToSegment, pathLength, pointCount, simplifyIndices } from "./geometry";
+import type { ShapeKind } from "./model";
 
 /**
- * Shape recognition in the spirit of GoodNotes' Shape tool and "draw and hold":
- * a rough freehand stroke snaps to a line, triangle, rectangle/quadrilateral,
- * ellipse or simple polygon. Returns null when nothing fits well enough.
+ * Shape recognition in the spirit of GoodNotes' Shape tool: a rough freehand
+ * stroke snaps to a line, triangle, rectangle/quadrilateral, ellipse or simple
+ * polygon. Returns null when nothing fits well enough.
  */
 
-export type ShapeKind = "line" | "triangle" | "rectangle" | "quad" | "ellipse" | "polygon";
+export type { ShapeKind };
 
 export interface RecognizedShape {
 	kind: ShapeKind;

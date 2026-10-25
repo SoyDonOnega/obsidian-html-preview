@@ -4,7 +4,7 @@ Obsidian plugin that opens `.html` and `.htm` files from your vault in a **read-
 
 Clicking an HTML file renders it in a **sandboxed iframe**. The frame never gets `allow-same-origin`, so previewed pages cannot read Obsidian or the rest of the vault. Remote `http(s)` assets are blocked by a Content-Security-Policy injected into the preview.
 
-On top of the preview there is a **GoodNotes-style annotation layer**: pressure pen, highlighter, eraser, lasso, shapes, text boxes and a laser pointer. Ink is stored next to the page and the HTML file is never modified (see [Annotate](#annotate)).
+On top of the preview there is a **GoodNotes-style annotation layer**: pressure pen, highlighter, eraser, editable shapes and text boxes, and a laser pointer. Ink is stored next to the page and the HTML file is never modified (see [Annotate](#annotate)).
 
 This is a local desktop plugin (Community Plugin store submission is out of scope).
 
@@ -77,12 +77,11 @@ Click the ✏️ **Annotate** action in the view header (or run *HTML Preview: T
 
 | Tool | Key | Notes |
 |---|---|---|
-| Pen | `P` | Pressure-sensitive with a stylus. **Draw and hold** at the end of a stroke to snap it to a line or shape. |
-| Highlighter | `H` | Translucent and drawn under the ink. Hold Shift (or turn on *Straight highlighter*) for straight lines. Hold to straighten. |
-| Eraser | `E` | Whole-stroke or precision mode, *highlighter only*, and *clear all* (tap twice). A stylus's eraser end always erases. |
-| Lasso | `L` | Loop to select. Drag to move, use the corner handle to resize, and recolor, duplicate (`Ctrl/Cmd+D`) or delete (`Delete`). |
-| Shape | `S` | Rough lines, triangles, rectangles, ellipses and polygons become clean shapes. |
-| Text | `T` | Click to add a text box, or click a box to edit it. `Ctrl/Cmd+Enter` or `Esc` finishes. |
+| Pen | `P` | Pressure-sensitive with a stylus. |
+| Highlighter | `H` | Translucent and drawn under the ink. Hold Shift (or turn on *Straight highlighter*) for straight lines. |
+| Eraser | `E` | Erases only the ink it touches; the rest of the stroke stays. *Highlighter only* and *clear all* (tap twice). Text boxes are not erased. A stylus's eraser end always erases. |
+| Shape | `S` | Rough lines, triangles, rectangles, ellipses and polygons become clean shapes. Click a shape to edit it: drag to move; rectangles and ellipses resize from the corner and side handles; lines, triangles and polygons have a handle on each vertex. Colors and sizes apply to the selected shape. `Delete` removes it. |
+| Text | `T` | Click to add a text box. Click a box to select it (drag to move, corner handle for the font size, colors and sizes apply to it, `Delete` removes it); click it again to edit the text. `Ctrl/Cmd+Enter` or `Esc` finishes. |
 | Laser | `K` | A temporary pointer trail that is never saved. |
 
 Each tool keeps three favorite colors and three sizes; click the active color to change it. Undo/redo with `Ctrl/Cmd+Z` / `Ctrl/Cmd+Shift+Z`. While annotating, the mouse wheel or two fingers scroll the page.
@@ -97,7 +96,6 @@ How the tools were modelled on GoodNotes is written up in [docs/goodnotes-editin
 - **Allow vault assets** — rewrite relative images, stylesheets, and similar URLs to `blob:` URLs read from this vault. Default on. This is *not* `allow-same-origin` and does not load arbitrary remote files.
 - **Enable annotations** — show saved ink and the Annotate action. Default on. Needs *Allow scripts*, because a small inline script reports the page's scroll position so ink can follow it.
 - **Stylus only** — only a pen draws; fingers scroll. Default off.
-- **Draw and hold** — pausing at the end of a pen stroke snaps it to a shape. Default on.
 - **Straight highlighter** — the highlighter always draws straight lines. Default off.
 
 ## Security model
