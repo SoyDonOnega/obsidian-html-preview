@@ -30,6 +30,7 @@ export default class HtmlPreviewPlugin extends Plugin {
 		this.registerExtensions([...HTML_EXTENSIONS], VIEW_TYPE_HTML_PREVIEW);
 		this.addSettingTab(new HtmlPreviewSettingTab(this.app, this));
 		this.registerInkCommands();
+		this.registerPageCommands();
 		this.registerSidecarRenames();
 
 		this.maybeNoticeHiddenHtmlFiles();
@@ -70,6 +71,52 @@ export default class HtmlPreviewPlugin extends Plugin {
 		withView("toggle-annotation-visibility", "Show or hide annotations", (view) => view.inkLayer?.toggleVisible());
 		withView("undo-annotation", "Undo annotation", (view) => view.inkLayer?.undo());
 		withView("redo-annotation", "Redo annotation", (view) => view.inkLayer?.redo());
+	}
+
+	/** Find and Export to PDF as commands (bindable to a hotkey), and a way back to the preview from Source mode. */
+	private registerPageCommands(): void {
+		const inPreview = (id: string, name: string, run: (view: HtmlPreviewView) => void) =>
+			this.addCommand({
+				id,
+				name,
+				checkCallback: (checking) => {
+					const view = this.app.workspace.getActiveViewOfType(HtmlPreviewView);
+					if (!view) return false;
+					if (!checking) run(view);
+					return true;
+				},
+			});
+		inPreview("find-in-page", "Find in page", (view) => view.openFind());
+		inPreview("export-to-pdf", "Export to PDF", (view) => view.printPage());
+
+		const isHtml = (file: unknown): file is TFile => file instanceof TFile && (HTML_EXTENSIONS as readonly string[]).includes(file.extension);
+		const openPreview = (leaf: WorkspaceLeaf, file: TFile) =>
+			void leaf.setViewState({ type: VIEW_TYPE_HTML_PREVIEW, state: { file: file.path }, active: true });
+
+		this.addCommand({
+			id: "open-preview",
+			name: "Open as HTML preview",
+			checkCallback: (checking) => {
+				const leaf = this.app.workspace.getMostRecentLeaf();
+				const file = this.app.workspace.getActiveFile();
+				if (!leaf || !isHtml(file) || leaf.view.getViewType() === VIEW_TYPE_HTML_PREVIEW) return false;
+				if (!checking) openPreview(leaf, file);
+				return true;
+			},
+		});
+		// Source mode opens the page in Code Editor; its ⋯ menu then offers the way back.
+		this.registerEvent(
+			this.app.workspace.on("file-menu", (menu, file, source, leaf) => {
+				if (source !== "more-options" || !leaf || !isHtml(file) || leaf.view.getViewType() === VIEW_TYPE_HTML_PREVIEW) return;
+				menu.addItem((item) =>
+					item
+						.setSection("pane")
+						.setTitle("Preview")
+						.setIcon("book-open")
+						.onClick(() => openPreview(leaf, file)),
+				);
+			}),
+		);
 	}
 
 	/** Keep `page.html.annotations.json` next to its HTML file when the page is renamed or moved. */

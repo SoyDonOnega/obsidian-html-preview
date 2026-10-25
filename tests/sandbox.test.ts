@@ -9,8 +9,8 @@ describe("sandboxed iframe", () => {
 	it("never includes allow-same-origin", () => {
 		assert.equal(sandboxContainsSameOrigin(sandboxAttribute(true)), false);
 		assert.equal(sandboxContainsSameOrigin(sandboxAttribute(false)), false);
-		assert.equal(sandboxAttribute(true), "allow-scripts");
-		assert.equal(sandboxAttribute(false), "");
+		assert.equal(sandboxAttribute(true), "allow-scripts allow-modals");
+		assert.equal(sandboxAttribute(false), "", "no scripts, no modals");
 	});
 
 	it("sets sandbox before src on a detached iframe", () => {
@@ -38,7 +38,7 @@ describe("sandboxed iframe", () => {
 
 		configureSandboxedIframe(iframe, "blob:test/html", true);
 		assert.ok(order.indexOf("attr:sandbox") < order.indexOf("src"));
-		assert.equal(iframe.getAttribute("sandbox"), "allow-scripts");
+		assert.equal(iframe.getAttribute("sandbox"), "allow-scripts allow-modals");
 		assert.equal(sandboxContainsSameOrigin(iframe.getAttribute("sandbox") ?? ""), false);
 		assert.equal(iframe.getAttribute("referrerpolicy"), "no-referrer");
 	});
@@ -58,7 +58,7 @@ describe("sandboxed iframe", () => {
 			},
 			() => undefined,
 		);
-		assert.equal(mounted.iframe.getAttribute("sandbox"), "allow-scripts");
+		assert.equal(mounted.iframe.getAttribute("sandbox"), "allow-scripts allow-modals");
 		assert.equal(sandboxContainsSameOrigin(mounted.iframe.getAttribute("sandbox") ?? ""), false);
 		assert.equal(mounted.iframe.getAttribute("src"), "blob:test/preview");
 		assert.equal(created[0], "text/html");
