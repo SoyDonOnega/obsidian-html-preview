@@ -1,12 +1,18 @@
-import type { InkSettings, InkToolId } from "../constants";
+import type { InkPresetTool, InkSettings, InkToolId } from "../constants";
 import { parseBridgeMessage, pingMessage, scrollByMessage } from "./bridge";
 import {
+	boundsOfPoints,
+	boxHandles,
+	editModeOf,
 	eraseFromStroke,
+	isEditableShape,
 	itemBounds,
 	itemHit,
-	itemInLasso,
+	moveVertex,
 	polylinePath,
-	scaleItem,
+	resizeBounds,
+	resizeStroke,
+	scaleText,
 	simplifyIndices,
 	strokeOutlinePath,
 	TEXT_LINE_HEIGHT,
@@ -29,8 +35,11 @@ import { recognizeShape } from "./shapes";
 import { InkToolbar, presetFor } from "./toolbar";
 
 const SVG_NS = "http://www.w3.org/2000/svg";
-const HOLD_MS = 550;
-const HOLD_TOLERANCE_PX = 3;
+/** Screen pixels: selection frame padding, handle radius, pick tolerance, and how far a tap may drift. */
+const SELECTION_PAD_PX = 6;
+const HANDLE_PX = 7;
+const PICK_PX = 6;
+const TAP_PX = 3;
 const SAVE_DELAY_MS = 700;
 const LASER_FADE_MS = 900;
 const LASER_COLOR = "#ff3b30";
@@ -44,12 +53,17 @@ export interface InkLayerHost {
 	onEditingChange(editing: boolean): void;
 }
 
+/** What dragging a selected shape or text box does. */
+type Edit =
+	| { kind: "move" }
+	| { kind: "box"; handle: number; from: Bounds; frame: Bounds; inset: number }
+	| { kind: "vertex"; index: number }
+	| { kind: "font"; origin: [number, number]; startDistance: number };
+
 type Gesture =
-	| { kind: "draw"; pointerId: number; tool: "pen" | "highlighter" | "shape" | "laser"; points: number[]; el: SVGPathElement; snapped: boolean; holdTimer: number; lastMove: [number, number] }
+	| { kind: "draw"; pointerId: number; tool: "pen" | "highlighter" | "shape" | "laser"; points: number[]; el: SVGPathElement }
 	| { kind: "erase"; pointerId: number; last: [number, number]; changed: boolean }
-	| { kind: "lasso"; pointerId: number; polygon: number[]; el: SVGPathElement }
-	| { kind: "move"; pointerId: number; start: [number, number]; dx: number; dy: number }
-	| { kind: "resize"; pointerId: number; origin: [number, number]; startSize: number; scale: number }
+	| { kind: "edit"; pointerId: number; item: InkItem; preview: InkItem; edit: Edit; start: [number, number]; moved: boolean; editTextOnTap: boolean }
 	| { kind: "pan"; pointerId: number };
 
 interface Rendered {
@@ -83,7 +97,8 @@ export class InkLayer {
 	private editingOn = false;
 	private visibleOn = true;
 	private gesture: Gesture | null = null;
-	private selection = new Set<string>();
+	/** The one shape or text box being edited. */
+	private selected: string | null = null;
 	private textEditor: { el: HTMLTextAreaElement; item: TextItem; existing: boolean } | null = null;
 	private eraserCursor: SVGCircleElement | null = null;
 	private saveTimer = 0;
@@ -115,24 +130,21 @@ export class InkLayer {
 
 		this.toolbar = new InkToolbar(stage, {
 			selectTool: (tool) => this.setTool(tool),
-			selectColor: (index) => this.updatePreset((p) => (p.color = index)),
+			selectColor: (index) => this.updatePreset((p) => (p.color = index), "color"),
 			editColor: (index, color) =>
 				this.updatePreset((p) => {
 					p.colors[index] = color;
 					p.color = index;
-				}),
-			selectWidth: (index) => this.updatePreset((p) => (p.width = index)),
+				}, "color"),
+			selectWidth: (index) => this.updatePreset((p) => (p.width = index), "width"),
 			toggle: (option) => {
 				const s = this.host.settings();
-				if (option === "partialEraser") s.eraserMode = s.eraserMode === "partial" ? "stroke" : "partial";
-				else s[option] = !s[option];
+				s[option] = !s[option];
 				this.host.saveSettings();
 				this.refreshToolbar();
 			},
 			undo: () => this.undo(),
 			redo: () => this.redo(),
-			recolorSelection: (color) => this.recolorSelection(color),
-			duplicateSelection: () => this.duplicateSelection(),
 			deleteSelection: () => this.deleteSelection(),
 			clearAll: () => this.commit([]),
 			done: () => this.setEditing(false),
@@ -174,7 +186,7 @@ export class InkLayer {
 		if (!on) {
 			this.cancelGesture();
 			this.commitTextEditor();
-			this.setSelection([]);
+			this.select(null);
 			this.hideEraserCursor();
 		} else {
 			this.stage.focus({ preventScroll: true });
@@ -213,7 +225,7 @@ export class InkLayer {
 		this.lastSerialized = json;
 		this.doc = parsed;
 		this.history.clear();
-		this.setSelection([]);
+		this.select(null);
 		this.layout();
 		this.renderItems();
 		this.refreshToolbar();
@@ -326,7 +338,7 @@ export class InkLayer {
 
 	private setTool(tool: InkToolId): void {
 		this.commitTextEditor();
-		if (tool !== "lasso") this.setSelection([]);
+		this.select(null);
 		this.host.settings().tool = tool;
 		this.host.saveSettings();
 		this.hideEraserCursor();
@@ -334,16 +346,26 @@ export class InkLayer {
 		this.refreshToolbar();
 	}
 
-	private updatePreset(change: (preset: InkSettings["tools"]["pen"]) => void): void {
+	private updatePreset(change: (preset: InkSettings["tools"]["pen"]) => void, what: "color" | "width"): void {
 		const preset = presetFor(this.tool);
 		if (!preset) return;
 		change(this.host.settings().tools[preset]);
 		this.host.saveSettings();
 		if (this.textEditor && preset === "text") this.styleTextEditor();
+		this.applyPresetToSelection(preset, what);
 		this.refreshToolbar();
 	}
 
-	private current(tool: "pen" | "highlighter" | "shape" | "text" | "eraser"): { color: string; width: number } {
+	/** A color or size tapped while a shape or text box is selected restyles that item. */
+	private applyPresetToSelection(tool: InkPresetTool, what: "color" | "width"): void {
+		const item = this.selectedItem();
+		if (!item || !(tool === "shape" ? isEditableShape(item) : tool === "text" && item.type === "text")) return;
+		const { color, width } = this.current(tool);
+		const next: InkItem = what === "color" ? { ...item, color } : item.type === "text" ? { ...item, size: width } : { ...item, width };
+		this.commit(this.replaceItems(new Map([[item.id, next]])));
+	}
+
+	private current(tool: InkPresetTool): { color: string; width: number } {
 		const preset = this.host.settings().tools[tool];
 		return { color: preset.colors[preset.color] ?? "#000000", width: preset.widths[preset.width] ?? 2 };
 	}
@@ -353,7 +375,7 @@ export class InkLayer {
 			settings: this.host.settings(),
 			canUndo: this.history.canUndo,
 			canRedo: this.history.canRedo,
-			hasSelection: this.selection.size > 0,
+			hasSelection: this.selected !== null,
 		});
 	}
 
@@ -372,8 +394,7 @@ export class InkLayer {
 		if (items.length) this.lockPageWidth();
 		this.doc = { ...this.doc, items };
 		this.renderItems();
-		const alive = new Set(items.map((item) => item.id));
-		this.setSelection(Array.from(this.selection).filter((id) => alive.has(id)));
+		this.select(items.some((item) => item.id === this.selected) ? this.selected : null);
 		this.markDirty();
 	}
 
@@ -406,7 +427,7 @@ export class InkLayer {
 			if (!entry || entry.item !== item) {
 				entry?.el.remove();
 				entry = { item, el: this.createItemElement(item) };
-				entry.el.classList.toggle("is-selected", this.selection.has(item.id));
+				entry.el.classList.toggle("is-selected", this.selected === item.id);
 				this.rendered.set(item.id, entry);
 			}
 			(item.type === "stroke" && item.tool === "highlighter" ? order.highlights : order.ink).push(entry.el);
@@ -482,64 +503,88 @@ export class InkLayer {
 		return itemBounds(item);
 	}
 
-	private selectionBounds(): Bounds | null {
-		let out: Bounds | null = null;
-		for (const item of this.doc.items) {
-			if (!this.selection.has(item.id)) continue;
-			const b = this.boundsOf(item);
-			out = out
-				? { minX: Math.min(out.minX, b.minX), minY: Math.min(out.minY, b.minY), maxX: Math.max(out.maxX, b.maxX), maxY: Math.max(out.maxY, b.maxY) }
-				: b;
+	private selectedItem(): InkItem | null {
+		return this.selected === null ? null : (this.doc.items.find((item) => item.id === this.selected) ?? null);
+	}
+
+	/** Dashed frame around an item: the stroke's points padded by half its width, or the rendered text box. */
+	private selectionFrame(item: InkItem): Bounds {
+		const pad = SELECTION_PAD_PX / this.scale;
+		const b = item.type === "text" ? this.boundsOf(item) : boundsOfPoints(item.points);
+		const inset = pad + (item.type === "stroke" ? item.width / 2 : 0);
+		return { minX: b.minX - inset, minY: b.minY - inset, maxX: b.maxX + inset, maxY: b.maxY + inset };
+	}
+
+	/** Grab points of a selected item and what dragging each one does. */
+	private editHandles(item: InkItem): { at: [number, number]; edit: Edit }[] {
+		const frame = this.selectionFrame(item);
+		switch (editModeOf(item)) {
+			case "text": {
+				const origin: [number, number] = [frame.minX, frame.minY];
+				const startDistance = Math.max(1, Math.hypot(frame.maxX - frame.minX, frame.maxY - frame.minY));
+				return [{ at: [frame.maxX, frame.maxY], edit: { kind: "font", origin, startDistance } }];
+			}
+			case "vertices": {
+				const p = (item as StrokeItem).points;
+				const out: { at: [number, number]; edit: Edit }[] = [];
+				for (let i = 0; i + 2 < p.length; i += 3) out.push({ at: [p[i]!, p[i + 1]!], edit: { kind: "vertex", index: i / 3 } });
+				return out;
+			}
+			case "box": {
+				const stroke = item as StrokeItem;
+				const inset = SELECTION_PAD_PX / this.scale + stroke.width / 2;
+				const from = boundsOfPoints(stroke.points);
+				return boxHandles(frame).map((at, handle) => ({ at, edit: { kind: "box", handle, from, frame, inset } }));
+			}
 		}
-		return out;
 	}
 
 	private renderSelection(): void {
 		for (const el of Array.from(this.overlayGroup.querySelectorAll(".html-preview-ink-selection"))) el.remove();
-		const b = this.selectionBounds();
-		if (!b) return;
 		const g = this.gesture;
-		let { minX, minY, maxX, maxY } = b;
-		const pad = 6 / this.scale;
-		if (g?.kind === "move") {
-			minX += g.dx;
-			maxX += g.dx;
-			minY += g.dy;
-			maxY += g.dy;
-		} else if (g?.kind === "resize") {
-			maxX = minX + (maxX - minX) * g.scale;
-			maxY = minY + (maxY - minY) * g.scale;
-		}
+		const item = g?.kind === "edit" ? g.preview : this.selectedItem();
+		if (!item) return;
+		const f = this.selectionFrame(item);
 		const group = this.group(this.overlayGroup, "html-preview-ink-selection");
 		group.appendChild(
 			this.svgEl("rect", {
-				x: minX - pad,
-				y: minY - pad,
-				width: maxX - minX + pad * 2,
-				height: maxY - minY + pad * 2,
+				x: f.minX,
+				y: f.minY,
+				width: f.maxX - f.minX,
+				height: f.maxY - f.minY,
 				"stroke-width": 1.5 / this.scale,
 				"stroke-dasharray": `${6 / this.scale} ${4 / this.scale}`,
 			}),
 		);
-		const handle = this.svgEl("circle", { cx: maxX + pad, cy: maxY + pad, r: 7 / this.scale, "stroke-width": 1.5 / this.scale });
-		handle.classList.add("html-preview-ink-handle");
-		group.appendChild(handle);
+		for (const { at, edit } of this.editHandles(item)) {
+			const handle = this.svgEl("circle", { cx: at[0], cy: at[1], r: HANDLE_PX / this.scale, "stroke-width": 1.5 / this.scale });
+			handle.classList.add("html-preview-ink-handle");
+			if (edit.kind === "vertex") handle.classList.add("is-vertex");
+			group.appendChild(handle);
+		}
 	}
 
-	private setSelection(ids: string[]): void {
-		this.selection = new Set(ids);
-		for (const [id, entry] of this.rendered) entry.el.classList.toggle("is-selected", this.selection.has(id));
+	private select(id: string | null): void {
+		this.selected = id;
+		for (const [itemId, entry] of this.rendered) entry.el.classList.toggle("is-selected", itemId === id);
 		this.renderSelection();
 		this.refreshToolbar();
 	}
 
-	private previewSelectionTransform(transform: string | null): void {
-		for (const id of this.selection) {
-			const el = this.rendered.get(id)?.el;
-			if (!el) continue;
-			if (transform) el.setAttribute("transform", transform);
-			else el.removeAttribute("transform");
-		}
+	/** Show an edit in progress by swapping the item's element; the document changes only on release. */
+	private showPreview(item: InkItem): void {
+		const entry = this.rendered.get(item.id);
+		if (!entry) return;
+		const el = this.createItemElement(item);
+		el.classList.add("is-selected");
+		entry.el.replaceWith(el);
+		entry.el = el;
+	}
+
+	private dropPreview(id: string): void {
+		this.rendered.get(id)?.el.remove();
+		this.rendered.delete(id);
+		this.renderItems();
 	}
 
 	// ── Pointer input ─────────────────────────────────────────────────
@@ -573,20 +618,24 @@ export class InkLayer {
 		switch (tool) {
 			case "pen":
 			case "highlighter":
-			case "shape":
 			case "laser":
 				this.startDraw(event, tool, point);
+				break;
+			case "shape":
+				if (!this.startEdit(event, point, isEditableShape)) {
+					this.select(null);
+					this.startDraw(event, tool, point);
+				}
 				break;
 			case "eraser":
 				this.gesture = { kind: "erase", pointerId: event.pointerId, last: point, changed: false };
 				this.eraseAt(point, point);
 				this.showEraserCursor(point);
 				break;
-			case "lasso":
-				this.startLasso(event, point);
-				break;
 			case "text":
-				if (!closingText) this.openTextEditorAt(point);
+				if (closingText || this.startEdit(event, point, (item) => item.type === "text")) break;
+				this.select(null);
+				this.openTextEditorAt(point);
 				break;
 		}
 	};
@@ -621,27 +670,12 @@ export class InkLayer {
 					g.last = point;
 				}
 				break;
-			case "lasso": {
-				for (const e of events) g.polygon.push(...this.toDoc(e));
-				let d = "";
-				for (let i = 0; i + 1 < g.polygon.length; i += 2) d += `${i ? "L" : "M"}${g.polygon[i]},${g.polygon[i + 1]}`;
-				g.el.setAttribute("d", `${d}Z`);
-				break;
-			}
-			case "move": {
+			case "edit": {
 				const [x, y] = this.toDoc(event);
-				g.dx = x - g.start[0];
-				g.dy = y - g.start[1];
-				this.previewSelectionTransform(`translate(${g.dx} ${g.dy})`);
-				this.renderSelection();
-				break;
-			}
-			case "resize": {
-				const [x, y] = this.toDoc(event);
-				const [ox, oy] = g.origin;
-				// Project the pointer onto the diagonal for a uniform scale.
-				g.scale = Math.max(0.1, Math.hypot(x - ox, y - oy) / g.startSize);
-				this.previewSelectionTransform(`translate(${ox} ${oy}) scale(${g.scale}) translate(${-ox} ${-oy})`);
+				if (!g.moved && Math.hypot(x - g.start[0], y - g.start[1]) * this.scale < TAP_PX) break;
+				g.moved = true;
+				g.preview = this.applyEdit(g, x, y);
+				this.showPreview(g.preview);
 				this.renderSelection();
 				break;
 			}
@@ -659,18 +693,9 @@ export class InkLayer {
 				break;
 			case "erase":
 				break;
-			case "lasso":
-				g.el.remove();
-				this.setSelection(this.doc.items.filter((item) => itemInLasso(item, g.polygon)).map((item) => item.id));
-				break;
-			case "move":
-				this.previewSelectionTransform(null);
-				if (Math.hypot(g.dx, g.dy) > 0.5) this.transformSelection((item) => translateItem(item, g.dx, g.dy));
-				else this.renderSelection();
-				break;
-			case "resize":
-				this.previewSelectionTransform(null);
-				if (Math.abs(g.scale - 1) > 0.005) this.transformSelection((item) => scaleItem(item, g.origin[0], g.origin[1], g.scale));
+			case "edit":
+				if (g.moved) this.commit(this.replaceItems(new Map([[g.item.id, g.preview]])));
+				else if (g.editTextOnTap && g.item.type === "text") this.openTextEditor(g.item);
 				else this.renderSelection();
 				break;
 			case "pan":
@@ -688,12 +713,9 @@ export class InkLayer {
 		this.gesture = null;
 		if (!g) return;
 		if (g.kind === "draw") {
-			this.win.clearTimeout(g.holdTimer);
 			g.el.remove();
-		} else if (g.kind === "lasso") {
-			g.el.remove();
-		} else if (g.kind === "move" || g.kind === "resize") {
-			this.previewSelectionTransform(null);
+		} else if (g.kind === "edit") {
+			if (g.moved) this.dropPreview(g.item.id);
 			this.renderSelection();
 		}
 	}
@@ -713,34 +735,13 @@ export class InkLayer {
 		} else {
 			(tool === "highlighter" ? this.highlightGroup : this.inkGroup).appendChild(el);
 		}
-		this.gesture = {
-			kind: "draw",
-			pointerId: event.pointerId,
-			tool,
-			points: [point[0], point[1], this.pressureOf(event)],
-			el,
-			snapped: false,
-			holdTimer: 0,
-			lastMove: [event.clientX, event.clientY],
-		};
-		this.armHold(this.gesture);
+		this.gesture = { kind: "draw", pointerId: event.pointerId, tool, points: [point[0], point[1], this.pressureOf(event)], el };
 		this.updateLiveStroke(this.gesture);
 	}
 
 	private extendDraw(g: Extract<Gesture, { kind: "draw" }>, event: PointerEvent): void {
 		const [x, y] = this.toDoc(event);
 		const n = g.points.length;
-
-		if (Math.hypot(event.clientX - g.lastMove[0], event.clientY - g.lastMove[1]) > HOLD_TOLERANCE_PX) {
-			g.lastMove = [event.clientX, event.clientY];
-			if (!g.snapped) this.armHold(g);
-		}
-
-		if (g.snapped) {
-			// After a hold-snap to a line, keep dragging the end point (GoodNotes behavior).
-			if (g.points.length === 6 && !this.isClosedShape(g)) g.points.splice(3, 3, x, y, 0.5);
-			return;
-		}
 		if (g.tool === "highlighter" && (this.host.settings().straightHighlighter || event.shiftKey)) {
 			g.points.splice(3, g.points.length - 3, x, y, 0.5);
 			return;
@@ -750,32 +751,11 @@ export class InkLayer {
 		g.points.push(x, y, this.pressureOf(event));
 	}
 
-	private isClosedShape(g: Extract<Gesture, { kind: "draw" }>): boolean {
-		return g.el.dataset.closed === "true";
-	}
-
-	private armHold(g: Extract<Gesture, { kind: "draw" }>): void {
-		this.win.clearTimeout(g.holdTimer);
-		const settings = this.host.settings();
-		const holdable = (g.tool === "pen" && settings.drawAndHold) || g.tool === "highlighter" || g.tool === "shape";
-		if (!holdable) return;
-		g.holdTimer = this.win.setTimeout(() => {
-			if (this.gesture !== g || g.points.length < 6) return;
-			const shape = g.tool === "highlighter" ? null : recognizeShape(g.points);
-			const n = g.points.length;
-			g.points = shape ? shape.points : [g.points[0]!, g.points[1]!, 0.5, g.points[n - 3]!, g.points[n - 2]!, 0.5];
-			g.el.dataset.closed = String(shape?.closed ?? false);
-			g.snapped = true;
-			this.updateLiveStroke(g);
-		}, HOLD_MS);
-	}
-
-	/** Color and size come from the tool's preset; a hold-snapped pen stroke renders as a shape in pen colors. */
-	private styleOf(g: Extract<Gesture, { kind: "draw" }>): Pick<StrokeItem, "tool" | "color" | "width" | "closed"> {
+	/** Color and size come from the tool's preset. */
+	private styleOf(g: Extract<Gesture, { kind: "draw" }>): Pick<StrokeItem, "tool" | "color" | "width"> {
 		if (g.tool === "laser") return { tool: "shape", color: LASER_COLOR, width: 4 / this.scale };
 		const { color, width } = this.current(g.tool);
-		const tool = g.tool === "pen" && g.snapped ? "shape" : g.tool;
-		return { tool, color, width, closed: this.isClosedShape(g) };
+		return { tool: g.tool, color, width };
 	}
 
 	private updateLiveStroke(g: Extract<Gesture, { kind: "draw" }>): void {
@@ -783,7 +763,6 @@ export class InkLayer {
 	}
 
 	private finishDraw(g: Extract<Gesture, { kind: "draw" }>): void {
-		this.win.clearTimeout(g.holdTimer);
 		if (g.tool === "laser") {
 			const el = g.el;
 			el.classList.add("is-fading");
@@ -794,20 +773,14 @@ export class InkLayer {
 
 		const style = this.styleOf(g);
 		let points = g.points;
-		let closed = style.closed;
-		if (g.tool === "shape" && !g.snapped) {
-			const shape = recognizeShape(points);
-			if (shape) {
-				points = shape.points;
-				closed = shape.closed;
-			} else {
-				points = simplifyIndices(points, 1 / this.scale).flatMap((i) => [points[i * 3]!, points[i * 3 + 1]!, 0.5]);
-			}
-		}
+		const shape = g.tool === "shape" ? recognizeShape(points) : null;
+		if (shape) points = shape.points;
+		else if (g.tool === "shape") points = simplifyIndices(points, 1 / this.scale).flatMap((i) => [points[i * 3]!, points[i * 3 + 1]!, 0.5]);
 		// A tap is a dot for the pen, but nothing for line-based tools.
 		if (points.length === 3 && g.tool !== "pen") return;
 		const item: StrokeItem = { type: "stroke", id: newItemId(), tool: style.tool, color: style.color, width: style.width, points };
-		if (closed) item.closed = true;
+		if (shape?.closed) item.closed = true;
+		if (shape) item.shape = shape.kind;
 		this.commit([...this.doc.items, item]);
 	}
 
@@ -826,15 +799,15 @@ export class InkLayer {
 			const y = from[1] + ((to[1] - from[1]) * s) / steps;
 			const next: InkItem[] = [];
 			for (const item of items) {
-				const erasable = !settings.eraseHighlighterOnly || (item.type === "stroke" && item.tool === "highlighter");
-				if (!erasable || !itemHit(item, x, y, radius)) {
+				// Only ink under the eraser goes; text boxes are deleted from the Text tool.
+				const erasable = item.type === "stroke" && (!settings.eraseHighlighterOnly || item.tool === "highlighter");
+				const pieces = erasable ? eraseFromStroke(item, x, y, radius, newItemId) : null;
+				if (!pieces) {
 					next.push(item);
 					continue;
 				}
 				changed = true;
-				if (settings.eraserMode === "partial" && item.type === "stroke") {
-					next.push(...(eraseFromStroke(item, x, y, radius, newItemId) ?? [item]));
-				}
+				next.push(...pieces);
 			}
 			items = next;
 		}
@@ -863,61 +836,81 @@ export class InkLayer {
 		this.eraserCursor = null;
 	};
 
-	// ── Lasso & selection ─────────────────────────────────────────────
+	// ── Editing shapes & text boxes ───────────────────────────────────
 
-	private startLasso(event: PointerEvent, point: [number, number]): void {
-		const b = this.selectionBounds();
-		if (b) {
-			const pad = 6 / this.scale;
-			const handle = [b.maxX + pad, b.maxY + pad];
-			if (Math.hypot(point[0] - handle[0]!, point[1] - handle[1]!) <= 12 / this.scale) {
-				const startSize = Math.max(1, Math.hypot(b.maxX - b.minX, b.maxY - b.minY));
-				this.gesture = { kind: "resize", pointerId: event.pointerId, origin: [b.minX, b.minY], startSize, scale: 1 };
-				return;
+	/**
+	 * Pick up an item the active tool can edit: a handle or the inside of the
+	 * current selection, else the topmost item under the pointer. Returns false
+	 * when nothing was picked, so the tool draws or places a new item instead.
+	 */
+	private startEdit(event: PointerEvent, point: [number, number], pickable: (item: InkItem) => boolean): boolean {
+		const begin = (item: InkItem, edit: Edit, editTextOnTap: boolean) => {
+			this.gesture = { kind: "edit", pointerId: event.pointerId, item, preview: item, edit, start: point, moved: false, editTextOnTap };
+		};
+		const current = this.selectedItem();
+		if (current && pickable(current)) {
+			const reach = (HANDLE_PX + 3) / this.scale;
+			const handle = this.editHandles(current).find((h) => Math.hypot(point[0] - h.at[0], point[1] - h.at[1]) <= reach);
+			if (handle) {
+				begin(current, handle.edit, false);
+				return true;
 			}
-			if (point[0] >= b.minX - pad && point[0] <= b.maxX + pad && point[1] >= b.minY - pad && point[1] <= b.maxY + pad) {
-				this.gesture = { kind: "move", pointerId: event.pointerId, start: point, dx: 0, dy: 0 };
-				return;
+			const f = this.selectionFrame(current);
+			if (point[0] >= f.minX && point[0] <= f.maxX && point[1] >= f.minY && point[1] <= f.maxY) {
+				// A second tap on a selected text box edits its text.
+				begin(current, { kind: "move" }, current.type === "text");
+				return true;
 			}
 		}
-		this.setSelection([]);
-		const el = this.svgEl("path", { "stroke-width": 1.5 / this.scale, "stroke-dasharray": `${5 / this.scale} ${4 / this.scale}` });
-		el.classList.add("html-preview-ink-lasso");
-		this.overlayGroup.appendChild(el);
-		this.gesture = { kind: "lasso", pointerId: event.pointerId, polygon: [...point], el };
+		const hit = [...this.doc.items].reverse().find((item) => pickable(item) && this.picks(item, point));
+		if (!hit) return false;
+		this.select(hit.id);
+		begin(hit, { kind: "move" }, false);
+		return true;
 	}
 
-	private transformSelection(change: (item: InkItem) => InkItem): void {
-		const map = new Map<string, InkItem | null>();
-		for (const item of this.doc.items) if (this.selection.has(item.id)) map.set(item.id, change(item));
-		if (map.size) this.commit(this.replaceItems(map));
+	private picks(item: InkItem, [x, y]: [number, number]): boolean {
+		if (item.type === "stroke") return itemHit(item, x, y, PICK_PX / this.scale);
+		const b = this.boundsOf(item);
+		return x >= b.minX && x <= b.maxX && y >= b.minY && y <= b.maxY;
 	}
 
-	private recolorSelection(color: string): void {
-		this.transformSelection((item) => ({ ...item, color }));
-	}
-
-	private duplicateSelection(): void {
-		const offset = 16;
-		const copies = this.doc.items
-			.filter((item) => this.selection.has(item.id))
-			.map((item) => ({ ...translateItem(item, offset, offset), id: newItemId() }));
-		if (!copies.length) return;
-		this.commit([...this.doc.items, ...copies]);
-		this.setSelection(copies.map((item) => item.id));
+	private applyEdit(g: Extract<Gesture, { kind: "edit" }>, x: number, y: number): InkItem {
+		const { item, edit } = g;
+		switch (edit.kind) {
+			case "move":
+				return translateItem(item, x - g.start[0], y - g.start[1]);
+			case "box": {
+				if (item.type !== "stroke") return item;
+				const f = resizeBounds(edit.frame, edit.handle, x, y, edit.inset * 2 + 2);
+				const to = { minX: f.minX + edit.inset, minY: f.minY + edit.inset, maxX: f.maxX - edit.inset, maxY: f.maxY - edit.inset };
+				return resizeStroke(item, edit.from, to);
+			}
+			case "vertex":
+				return item.type === "stroke" ? moveVertex(item, edit.index, x, y) : item;
+			case "font": {
+				if (item.type !== "text") return item;
+				const [ox, oy] = edit.origin;
+				return scaleText(item, Math.max(0.1, Math.hypot(x - ox, y - oy) / edit.startDistance));
+			}
+		}
 	}
 
 	private deleteSelection(): void {
-		if (!this.selection.size) return;
-		this.commit(this.doc.items.filter((item) => !this.selection.has(item.id)));
+		if (this.selected === null) return;
+		this.commit(this.doc.items.filter((item) => item.id !== this.selected));
 	}
 
 	// ── Text boxes ────────────────────────────────────────────────────
 
 	private openTextEditorAt(point: [number, number]): void {
-		const hit = [...this.doc.items].reverse().find((item): item is TextItem => item.type === "text" && itemHit(item, point[0], point[1], 2));
 		const { color, width } = this.current("text");
-		const item: TextItem = hit ?? { type: "text", id: newItemId(), x: point[0], y: point[1] - width / 2, text: "", color, size: width };
+		this.openTextEditor({ type: "text", id: newItemId(), x: point[0], y: point[1] - width / 2, text: "", color, size: width }, false);
+	}
+
+	/** Edit a text box in place: the editor sits exactly over the text, at the page's scale. */
+	private openTextEditor(item: TextItem, existing = true): void {
+		this.select(null);
 		const el = this.stage.createEl("textarea", { cls: "html-preview-ink-text-editor" });
 		el.value = item.text;
 		el.spellcheck = true;
@@ -932,8 +925,8 @@ export class InkLayer {
 				this.stage.focus({ preventScroll: true });
 			}
 		});
-		this.textEditor = { el, item, existing: !!hit };
-		if (hit) this.rendered.get(hit.id)?.el.classList.add("is-editing");
+		this.textEditor = { el, item, existing };
+		if (existing) this.rendered.get(item.id)?.el.classList.add("is-editing");
 		this.styleTextEditor();
 		this.positionTextEditor();
 		this.sizeTextEditor();
@@ -978,11 +971,12 @@ export class InkLayer {
 		this.rendered.get(editor.item.id)?.el.classList.remove("is-editing");
 		const text = editor.el.value.replace(/\s+$/, "");
 		if (editor.existing) {
-			if (text === editor.item.text) return;
-			this.commit(this.replaceItems(new Map([[editor.item.id, text ? { ...editor.item, text } : null]])));
+			if (text !== editor.item.text) this.commit(this.replaceItems(new Map([[editor.item.id, text ? { ...editor.item, text } : null]])));
 		} else if (text) {
 			this.commit([...this.doc.items, { ...editor.item, text }]);
 		}
+		// The finished box stays selected: drag it, resize it, restyle it, or tap it again to keep typing.
+		if (text) this.select(editor.item.id);
 	}
 
 	// ── Keyboard ──────────────────────────────────────────────────────
@@ -996,17 +990,13 @@ export class InkLayer {
 			if (event.shiftKey) this.redo();
 			else this.undo();
 		} else if (mod && key === "y") this.redo();
-		else if (mod && key === "d") this.duplicateSelection();
-		else if (mod && key === "a") {
-			this.setTool("lasso");
-			this.setSelection(this.doc.items.map((item) => item.id));
-		} else if (!mod && (key === "delete" || key === "backspace")) this.deleteSelection();
+		else if (!mod && (key === "delete" || key === "backspace")) this.deleteSelection();
 		else if (key === "escape") {
 			if (this.gesture) this.cancelGesture();
-			else if (this.selection.size) this.setSelection([]);
+			else if (this.selected !== null) this.select(null);
 			else this.setEditing(false);
 		} else if (!mod && !event.altKey) {
-			const shortcuts: Record<string, InkToolId> = { p: "pen", h: "highlighter", e: "eraser", l: "lasso", s: "shape", t: "text", k: "laser" };
+			const shortcuts: Record<string, InkToolId> = { p: "pen", h: "highlighter", e: "eraser", s: "shape", t: "text", k: "laser" };
 			const tool = shortcuts[key];
 			if (tool) this.setTool(tool);
 			else handled = false;

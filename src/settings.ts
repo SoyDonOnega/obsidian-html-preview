@@ -45,7 +45,7 @@ export class HtmlPreviewSettingTab extends PluginSettingTab {
 
 		containerEl.createEl("p", {
 			cls: "setting-item-description",
-			text: "A GoodNotes-style ink layer drawn over the preview (pen, highlighter, eraser, lasso, shapes, text, laser pointer). Ink is saved next to the page as “page.html.annotations.json”; the HTML file itself is never modified. Needs “Allow scripts” so ink can follow the page while it scrolls.",
+			text: "A GoodNotes-style ink layer drawn over the preview (pen, highlighter, eraser, editable shapes and text, laser pointer). Ink is saved next to the page as “page.html.annotations.json”; the HTML file itself is never modified. Needs “Allow scripts” so ink can follow the page while it scrolls.",
 		});
 
 		new Setting(containerEl)
@@ -64,11 +64,10 @@ export class HtmlPreviewSettingTab extends PluginSettingTab {
 			"Only a pen/stylus draws; fingers scroll the page. Without it, two fingers scroll while annotating.",
 			"stylusOnly",
 		);
-		this.inkToggle("Draw and hold", "Pause at the end of a pen stroke to turn it into a clean line or shape.", "drawAndHold");
 		this.inkToggle("Straight highlighter", "The highlighter always draws straight lines (hold Shift for a one-off).", "straightHighlighter");
 	}
 
-	private inkToggle(name: string, desc: string, key: "stylusOnly" | "drawAndHold" | "straightHighlighter"): void {
+	private inkToggle(name: string, desc: string, key: "stylusOnly" | "straightHighlighter"): void {
 		new Setting(this.containerEl)
 			.setName(name)
 			.setDesc(desc)

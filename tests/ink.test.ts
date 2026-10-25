@@ -9,10 +9,14 @@ import {
 	type TextItem,
 } from "../src/ink/model.ts";
 import {
+	boxHandles,
+	editModeOf,
 	eraseFromStroke,
-	itemInLasso,
-	pointInPolygon,
-	scaleItem,
+	isEditableShape,
+	moveVertex,
+	resizeBounds,
+	resizeStroke,
+	scaleText,
 	strokeHit,
 	strokeOutlinePath,
 	translateItem,
@@ -64,6 +68,23 @@ describe("ink document", () => {
 		assert.deepEqual((parsed.items[0] as StrokeItem).points, [1.23, 2, 0.5, 10, 20, 1]);
 		assert.equal((parsed.items[0] as StrokeItem).closed, true);
 		assert.deepEqual(parsed.items[1], text);
+	});
+
+	it("keeps the shape kind of Shape-tool strokes and loads files without it", () => {
+		const doc = emptyInkDocument();
+		doc.items.push(stroke([0, 0, 0.5, 10, 0, 0.5, 10, 10, 0.5, 0, 10, 0.5], { id: "r", tool: "shape", closed: true, shape: "rectangle" }));
+		doc.items.push(stroke([0, 0, 0.5, 10, 10, 0.5], { id: "old", tool: "shape" }));
+		doc.items.push(stroke([0, 0, 0.5, 10, 10, 0.5], { id: "pen", shape: "line" }));
+		const parsed = parseInkDocument(serializeInkDocument(doc));
+		assert.ok(parsed);
+		const [rect, old, pen] = parsed.items as StrokeItem[];
+		assert.equal(rect!.shape, "rectangle");
+		assert.equal(old!.shape, undefined);
+		assert.equal(pen!.shape, undefined, "only Shape-tool strokes carry a kind");
+		const bogus = parseInkDocument(
+			JSON.stringify({ format: "html-preview-ink", version: 1, items: [{ type: "stroke", id: "x", tool: "shape", color: "#000000", width: 2, points: [0, 0, 0.5, 1, 1, 0.5], shape: "star" }] }),
+		);
+		assert.equal((bogus?.items[0] as StrokeItem).shape, undefined);
 	});
 
 	it("rejects foreign files and drops malformed items", () => {
@@ -124,34 +145,79 @@ describe("ink geometry", () => {
 	});
 
 	it("opens a closed shape instead of splitting it in two", () => {
-		const square = stroke([0, 0, 0.5, 100, 0, 0.5, 100, 100, 0.5, 0, 100, 0.5], { closed: true });
+		const square = stroke([0, 0, 0.5, 100, 0, 0.5, 100, 100, 0.5, 0, 100, 0.5], { tool: "shape", closed: true, shape: "rectangle" });
 		const parts = eraseFromStroke(square, 50, 0, 5, () => "cut");
 		assert.ok(parts);
 		assert.equal(parts.length, 1);
 		assert.equal(parts[0]!.closed, undefined);
+		assert.equal(parts[0]!.shape, undefined, "a cut shape is plain ink");
 		const pts = parts[0]!.points;
 		assert.ok(pts[0]! > 50 && pts[1] === 0, "starts just right of the cut");
 		assert.ok(pts[pts.length - 3]! < 50 && pts[pts.length - 2] === 0, "ends just left of the cut");
 	});
 
-	it("selects items mostly inside a lasso", () => {
-		const square = [0, 0, 100, 0, 100, 100, 0, 100];
-		assert.equal(pointInPolygon(50, 50, square), true);
-		assert.equal(pointInPolygon(150, 50, square), false);
-		assert.equal(itemInLasso(stroke([10, 10, 0.5, 90, 90, 0.5]), square), true);
-		assert.equal(itemInLasso(stroke([10, 10, 0.5, 190, 190, 0.5, 290, 290, 0.5]), square), false);
-	});
-
-	it("moves and scales items without mutating them", () => {
+	it("moves items without mutating them", () => {
 		const s = stroke([0, 0, 0.5, 10, 10, 0.5], { width: 2 });
 		const moved = translateItem(s, 5, -5);
 		assert.deepEqual(moved.points, [5, -5, 0.5, 15, 5, 0.5]);
 		assert.deepEqual(s.points, [0, 0, 0.5, 10, 10, 0.5]);
-		const scaled = scaleItem(s, 0, 0, 2);
-		assert.deepEqual(scaled.points, [0, 0, 0.5, 20, 20, 0.5]);
-		assert.equal(scaled.width, 4);
 		const b = unionBounds([s, moved]);
 		assert.deepEqual(b, { minX: -1, minY: -6, maxX: 16, maxY: 11 });
+	});
+});
+
+describe("shape and text editing", () => {
+	const rect = stroke([0, 0, 0.5, 100, 0, 0.5, 100, 50, 0.5, 0, 50, 0.5], { tool: "shape", closed: true, shape: "rectangle" });
+
+	it("edits rectangles and ellipses by their box, polygons and lines by their vertices", () => {
+		assert.equal(editModeOf(rect), "box");
+		assert.equal(editModeOf({ ...rect, shape: "ellipse" }), "box");
+		assert.equal(editModeOf({ ...rect, shape: undefined }), "box", "older files without a kind");
+		assert.equal(editModeOf({ ...rect, shape: "triangle" }), "vertices");
+		assert.equal(editModeOf({ ...rect, shape: "line" }), "vertices");
+		assert.equal(editModeOf({ type: "text", id: "t", x: 0, y: 0, text: "a", color: "#000000", size: 12 }), "text");
+		assert.equal(isEditableShape(rect), true);
+		assert.equal(isEditableShape(stroke([0, 0, 0.5])), false, "pen ink is not editable");
+	});
+
+	it("drags box handles with the opposite edges fixed", () => {
+		const b = { minX: 0, minY: 0, maxX: 100, maxY: 50 };
+		assert.deepEqual(boxHandles(b)[4], [100, 50]);
+		assert.deepEqual(resizeBounds(b, 4, 200, 80), { minX: 0, minY: 0, maxX: 200, maxY: 80 }, "se corner");
+		assert.deepEqual(resizeBounds(b, 3, 150, 999), { minX: 0, minY: 0, maxX: 150, maxY: 50 }, "e side only moves x");
+		assert.deepEqual(resizeBounds(b, 0, 500, 500, 2), { minX: 98, minY: 48, maxX: 100, maxY: 50 }, "never inverts");
+	});
+
+	it("resizes each axis on its own and keeps the shape and width", () => {
+		const out = resizeStroke(rect, { minX: 0, minY: 0, maxX: 100, maxY: 50 }, { minX: 10, minY: 10, maxX: 210, maxY: 110 });
+		assert.deepEqual(out.points, [10, 10, 0.5, 210, 10, 0.5, 210, 110, 0.5, 10, 110, 0.5]);
+		assert.equal(out.width, rect.width);
+		assert.equal(out.shape, "rectangle");
+		assert.deepEqual(rect.points.slice(0, 3), [0, 0, 0.5], "input untouched");
+		const flat = stroke([0, 5, 0.5, 100, 5, 0.5], { tool: "shape" });
+		const moved = resizeStroke(flat, { minX: 0, minY: 5, maxX: 100, maxY: 5 }, { minX: 0, minY: 20, maxX: 50, maxY: 20 });
+		assert.deepEqual(moved.points, [0, 20, 0.5, 50, 20, 0.5], "a flat axis only moves");
+	});
+
+	it("moves one vertex and scales text size", () => {
+		const tri = stroke([0, 100, 0.5, 60, 0, 0.5, 120, 100, 0.5], { tool: "shape", closed: true, shape: "triangle" });
+		assert.deepEqual(moveVertex(tri, 1, 60, -40).points, [0, 100, 0.5, 60, -40, 0.5, 120, 100, 0.5]);
+		assert.equal(moveVertex(tri, 7, 0, 0), tri, "out-of-range index is a no-op");
+		const text: TextItem = { type: "text", id: "t", x: 5, y: 5, text: "hola", color: "#000000", size: 18 };
+		assert.deepEqual(scaleText(text, 2), { ...text, size: 36 });
+		assert.equal(scaleText(text, 100).size, 200);
+		assert.equal(scaleText(text, 0.01).size, 4);
+	});
+
+	it("erases only the part of a pen stroke the eraser touches", () => {
+		const line = stroke([0, 0, 0.5, 300, 0, 0.5], { width: 2 });
+		const parts = eraseFromStroke(line, 150, 0, 4, () => "p");
+		assert.ok(parts);
+		const xs = parts.flatMap((p) => p.points.filter((_, i) => i % 3 === 0));
+		assert.equal(Math.min(...xs), 0);
+		assert.equal(Math.max(...xs), 300);
+		assert.ok(xs.every((x) => Math.abs(x - 150) > 4), "only the touched span is gone");
+		assert.deepEqual(eraseFromStroke(stroke([5, 5, 0.5]), 5, 5, 3, () => "p"), [], "a dot under the eraser disappears");
 	});
 });
 
@@ -237,11 +303,12 @@ describe("settings", () => {
 	it("deep-merges ink presets and ignores bad values", () => {
 		const merged = mergeSettings({
 			allowScripts: false,
-			ink: { tool: "lasso", eraserMode: "nuke", tools: { pen: { colors: ["#ABCDEF", "nope"], width: 9 } } },
+			ink: { tool: "lasso", drawAndHold: true, eraserMode: "partial", tools: { pen: { colors: ["#ABCDEF", "nope"], width: 9 } } },
 		});
 		assert.equal(merged.allowScripts, false);
-		assert.equal(merged.ink.tool, "lasso");
-		assert.equal(merged.ink.eraserMode, "stroke");
+		assert.equal(merged.ink.tool, "pen", "the removed lasso falls back to the pen");
+		assert.equal("drawAndHold" in merged.ink, false, "removed options are dropped");
+		assert.equal("eraserMode" in merged.ink, false);
 		assert.deepEqual(merged.ink.tools.pen.colors, ["#abcdef", ...DEFAULT_SETTINGS.ink.tools.pen.colors.slice(1)]);
 		assert.equal(merged.ink.tools.pen.width, DEFAULT_SETTINGS.ink.tools.pen.width);
 		assert.deepEqual(mergeSettings(null), DEFAULT_SETTINGS);

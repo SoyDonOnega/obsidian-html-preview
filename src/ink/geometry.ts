@@ -246,37 +246,78 @@ export function eraseFromStroke(
 	return runs
 		.filter((run) => pointCount(run) >= 2)
 		.map((run) => {
-			const { closed: _closed, ...rest } = stroke;
+			// A cut shape is plain ink from now on: no longer closed, no longer editable as that shape.
+			const { closed: _closed, shape: _shape, ...rest } = stroke;
 			return { ...rest, id: makeId(), points: run };
 		});
 }
 
-/** Ray-casting point-in-polygon; `polygon` is flat x, y pairs. */
-export function pointInPolygon(x: number, y: number, polygon: number[]): boolean {
-	let inside = false;
-	const n = Math.floor(polygon.length / 2);
-	for (let i = 0, j = n - 1; i < n; j = i++) {
-		const xi = polygon[i * 2]!;
-		const yi = polygon[i * 2 + 1]!;
-		const xj = polygon[j * 2]!;
-		const yj = polygon[j * 2 + 1]!;
-		if (yi > y !== yj > y && x < ((xj - xi) * (y - yi)) / (yj - yi) + xi) inside = !inside;
-	}
-	return inside;
+/** How a selected item is edited: corner/side handles, one handle per vertex, or a font-size handle. */
+export type EditMode = "box" | "vertices" | "text";
+
+/** Strokes drawn with the Shape tool can be picked up and edited later. */
+export function isEditableShape(item: InkItem): item is StrokeItem {
+	return item.type === "stroke" && item.tool === "shape";
 }
 
-/** Lasso picks an item when at least half of it lies inside the loop. */
-export function itemInLasso(item: InkItem, polygon: number[]): boolean {
-	if (Math.floor(polygon.length / 2) < 3) return false;
-	if (item.type === "text") {
-		const b = textBounds(item);
-		return pointInPolygon((b.minX + b.maxX) / 2, (b.minY + b.maxY) / 2, polygon);
+export function editModeOf(item: InkItem): EditMode {
+	if (item.type === "text") return "text";
+	// Rectangles and ellipses keep their form through the box; polygons and lines bend at their vertices.
+	const s = item.shape;
+	return s === "line" || s === "triangle" || s === "quad" || s === "polygon" ? "vertices" : "box";
+}
+
+/** Handle positions on a box: nw, n, ne, e, se, s, sw, w. */
+export function boxHandles(b: Bounds): [number, number][] {
+	const cx = (b.minX + b.maxX) / 2;
+	const cy = (b.minY + b.maxY) / 2;
+	return [
+		[b.minX, b.minY],
+		[cx, b.minY],
+		[b.maxX, b.minY],
+		[b.maxX, cy],
+		[b.maxX, b.maxY],
+		[cx, b.maxY],
+		[b.minX, b.maxY],
+		[b.minX, cy],
+	];
+}
+
+/** Drag box handle `handle` (see `boxHandles`) to (x, y); the opposite edges stay put. */
+export function resizeBounds(b: Bounds, handle: number, x: number, y: number, minSize = 2): Bounds {
+	const out = { ...b };
+	if (handle === 0 || handle === 6 || handle === 7) out.minX = Math.min(x, b.maxX - minSize);
+	if (handle === 2 || handle === 3 || handle === 4) out.maxX = Math.max(x, b.minX + minSize);
+	if (handle === 0 || handle === 1 || handle === 2) out.minY = Math.min(y, b.maxY - minSize);
+	if (handle === 4 || handle === 5 || handle === 6) out.maxY = Math.max(y, b.minY + minSize);
+	return out;
+}
+
+/** Map a stroke from one box onto another (each axis on its own); the stroke width stays. A flat axis only moves. */
+export function resizeStroke(stroke: StrokeItem, from: Bounds, to: Bounds): StrokeItem {
+	const w = from.maxX - from.minX;
+	const h = from.maxY - from.minY;
+	const kx = w > 1e-6 ? (to.maxX - to.minX) / w : 1;
+	const ky = h > 1e-6 ? (to.maxY - to.minY) / h : 1;
+	const points = stroke.points.slice();
+	for (let i = 0; i + 2 < points.length; i += 3) {
+		points[i] = to.minX + (points[i]! - from.minX) * kx;
+		points[i + 1] = to.minY + (points[i + 1]! - from.minY) * ky;
 	}
-	const p = item.points;
-	const n = pointCount(p);
-	let inside = 0;
-	for (let i = 0; i < n; i++) if (pointInPolygon(p[i * 3]!, p[i * 3 + 1]!, polygon)) inside++;
-	return inside * 2 >= n;
+	return { ...stroke, points };
+}
+
+export function moveVertex(stroke: StrokeItem, index: number, x: number, y: number): StrokeItem {
+	if (index < 0 || index >= pointCount(stroke.points)) return stroke;
+	const points = stroke.points.slice();
+	points[index * 3] = x;
+	points[index * 3 + 1] = y;
+	return { ...stroke, points };
+}
+
+/** Scale a text box's font about its top-left corner. */
+export function scaleText(item: TextItem, s: number): TextItem {
+	return { ...item, size: Math.min(200, Math.max(4, Math.round(item.size * s * 10) / 10)) };
 }
 
 export function translateItem<T extends InkItem>(item: T, dx: number, dy: number): T {
@@ -287,19 +328,6 @@ export function translateItem<T extends InkItem>(item: T, dx: number, dy: number
 		points[i + 1] = points[i + 1]! + dy;
 	}
 	return { ...item, points };
-}
-
-/** Uniform scale about an origin; stroke widths and font sizes scale too, like GoodNotes' lasso resize. */
-export function scaleItem<T extends InkItem>(item: T, ox: number, oy: number, s: number): T {
-	if (item.type === "text") {
-		return { ...item, x: ox + (item.x - ox) * s, y: oy + (item.y - oy) * s, size: Math.min(200, Math.max(4, item.size * s)) };
-	}
-	const points = item.points.slice();
-	for (let i = 0; i + 2 < points.length; i += 3) {
-		points[i] = ox + (points[i]! - ox) * s;
-		points[i + 1] = oy + (points[i + 1]! - oy) * s;
-	}
-	return { ...item, points, width: Math.min(200, Math.max(0.1, item.width * s)) };
 }
 
 /** Ramer–Douglas–Peucker over flat x, y, p points; returns kept indices. */
